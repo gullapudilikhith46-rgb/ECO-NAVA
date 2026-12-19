@@ -1,0 +1,15 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.data/
+__pycache__/
+*.pyc
+.venv/
+*.db
+*.sqlite*
+.gmp_cache/

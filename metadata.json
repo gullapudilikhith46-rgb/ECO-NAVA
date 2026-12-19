@@ -1,0 +1,6 @@
+{
+  "name": "EcoNova",
+  "description": "Two-Pathway Sustainability Platform prioritizing safe surplus food donation and converting unavoidable organic waste into renewable biogas energy.",
+  "requestFramePermissions": ["camera", "microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

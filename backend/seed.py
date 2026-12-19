@@ -1,0 +1,392 @@
+from datetime import timedelta
+from models import (
+    BiogasFacility,
+    BiogasRequest,
+    DemandForecastItem,
+    DonationRecord,
+    FoodDonation,
+    db,
+)
+from utils.calculations import calculate_biogas_metrics, utc_now
+
+
+def seed_database() -> None:
+    """Populate initial realistic sample data if tables are currently empty."""
+    if db.session.query(BiogasFacility).first() is not None:
+        return
+
+    now = utc_now()
+
+    facilities = [
+        BiogasFacility(
+            name="VerdantLoop Anaerobic Digester",
+            location="North Industrial Eco-Park",
+            distance_km=6.4,
+            available_capacity_kg=4200.0,
+            accepted_types=(
+                "Vegetable Peels & Trimmings,Expired Cooked Food,Bakery Waste,Mixed Organic"
+            ),
+        ),
+        BiogasFacility(
+            name="Riverbend BioEnergy Plant",
+            location="Riverbend Corridor",
+            distance_km=8.9,
+            available_capacity_kg=7600.0,
+            accepted_types="Expired Cooked Food,Mixed Organic,Vegetable Peels & Trimmings",
+        ),
+        BiogasFacility(
+            name="EcoGrid Biomass Station",
+            location="Eastport Renewable Zone",
+            distance_km=11.2,
+            available_capacity_kg=5800.0,
+            accepted_types="Bakery Waste,Mixed Organic,Expired Cooked Food",
+        ),
+    ]
+    db.session.add_all(facilities)
+    db.session.flush()
+
+    donations = [
+        FoodDonation(
+            record_code="FD-1051",
+            title="Lunch Service Vegetable Pasta Trays (Window Elapsed)",
+            category="Cooked Meals",
+            quantity=26.0,
+            unit="meals",
+            pickup_window="Window elapsed",
+            location="118 Cedar Street, Midtown",
+            notes="Exceeded 4-hour safe window before pickup; eligible for biogas rerouting.",
+            donor_name="Metro Bistro Kitchen",
+            assigned_ngo=None,
+            status="Listed",
+            safe_window_hours=4,
+            created_at=now - timedelta(hours=4, minutes=15),
+            expires_at=now - timedelta(minutes=15),
+            check_sealed=True,
+            check_no_spoilage=True,
+            check_within_window=True,
+        ),
+        FoodDonation(
+            record_code="FD-1048",
+            title="Herb-Roasted Vegetable & Lentil Rice Meals",
+            category="Cooked Meals",
+            quantity=48.0,
+            unit="meals",
+            pickup_window="Today, 14:30 - 16:00",
+            location="412 Elm Avenue, Midtown",
+            notes="Packed in 6 sealed food-grade trays; vegan & nut-free.",
+            donor_name="Saffron Table Bistro",
+            assigned_ngo=None,
+            status="Listed",
+            safe_window_hours=4,
+            created_at=now - timedelta(hours=2, minutes=30),
+            expires_at=now + timedelta(hours=1, minutes=30),
+            check_sealed=True,
+            check_no_spoilage=True,
+            check_within_window=True,
+        ),
+        FoodDonation(
+            record_code="FD-1047",
+            title="Chickpea Curry & Steamed Basmati Portions",
+            category="Cooked Meals",
+            quantity=32.0,
+            unit="meals",
+            pickup_window="Today, 14:45 - 16:15",
+            location="88 Commerce Way, Suite B",
+            notes="Individually sealed compostable meal bowls.",
+            donor_name="Urban Harvest Catering",
+            assigned_ngo="Hope Community Kitchen",
+            status="Matched",
+            safe_window_hours=4,
+            created_at=now - timedelta(hours=2, minutes=12),
+            expires_at=now + timedelta(hours=1, minutes=48),
+            check_sealed=True,
+            check_no_spoilage=True,
+            check_within_window=True,
+        ),
+        FoodDonation(
+            record_code="FD-1046",
+            title="Artisan Sourdough Loaves & Wholegrain Baguettes",
+            category="Baked Goods",
+            quantity=28.0,
+            unit="kg",
+            pickup_window="Today, 17:00 - 20:00",
+            location="19 Baker Street, Oakwood",
+            notes="Morning bake wrapped in clean dry-storage paper sleeves.",
+            donor_name="Hearth & Crumb Bakery",
+            assigned_ngo=None,
+            status="Listed",
+            safe_window_hours=36,
+            created_at=now - timedelta(hours=6),
+            expires_at=now + timedelta(hours=30),
+            check_sealed=True,
+            check_no_spoilage=True,
+            check_within_window=True,
+        ),
+        FoodDonation(
+            record_code="FD-1045",
+            title="Mixed Bell Peppers, Carrots & Leafy Greens Crates",
+            category="Fresh Produce",
+            quantity=38.0,
+            unit="kg",
+            pickup_window="Today, 16:00 - 19:30",
+            location="750 Market Plaza",
+            notes="Sorted clean produce in reusable crates.",
+            donor_name="Greenleaf Market",
+            assigned_ngo=None,
+            status="Listed",
+            safe_window_hours=24,
+            created_at=now - timedelta(hours=4),
+            expires_at=now + timedelta(hours=20),
+            check_sealed=True,
+            check_no_spoilage=True,
+            check_within_window=True,
+        ),
+        FoodDonation(
+            record_code="FD-1044",
+            title="Sealed Rolled Oats, Lentil Pouches & Pasta Packs",
+            category="Packaged Items",
+            quantity=42.0,
+            unit="kg",
+            pickup_window="Tomorrow, 09:00 - 12:00",
+            location="204 Harbor Blvd",
+            notes="Factory-sealed surplus stock ahead of best-by date.",
+            donor_name="Verdant Grocers Co-op",
+            assigned_ngo="Metro Food Rescue NGO",
+            status="Picked Up",
+            safe_window_hours=72,
+            created_at=now - timedelta(hours=5),
+            expires_at=now + timedelta(hours=67),
+            check_sealed=True,
+            check_no_spoilage=True,
+            check_within_window=True,
+        ),
+    ]
+    db.session.add_all(donations)
+
+    m3_1, kwh_1, co2_1 = calculate_biogas_metrics("Vegetable Peels & Trimmings", 340.0)
+    m3_2, kwh_2, co2_2 = calculate_biogas_metrics("Bakery Waste", 210.0)
+    m3_3, kwh_3, co2_3 = calculate_biogas_metrics("Mixed Organic", 185.0)
+    m3_4, kwh_4, co2_4 = calculate_biogas_metrics("Bakery Waste", 620.0)
+    m3_5, kwh_5, co2_5 = calculate_biogas_metrics("Vegetable Peels & Trimmings", 510.0)
+
+    biogas_requests = [
+        BiogasRequest(
+            record_code="BIO-409",
+            waste_type="Vegetable Peels & Trimmings",
+            weight_kg=340.0,
+            location="750 Market Plaza, Loading Bay 2",
+            pickup_slot="Today, 16:00 - 18:00",
+            generator_name="Greenleaf Market",
+            facility_id=facilities[0].id,
+            status="Processing",
+            estimated_biogas_m3=m3_1,
+            estimated_electricity_kwh=kwh_1,
+            estimated_co2e_avoided_kg=co2_1,
+            created_at=now - timedelta(hours=6),
+        ),
+        BiogasRequest(
+            record_code="BIO-408",
+            waste_type="Bakery Waste",
+            weight_kg=210.0,
+            location="19 Baker Street, Rear Service Gate",
+            pickup_slot="Today, 18:00 - 20:00",
+            generator_name="Hearth & Crumb Bakery",
+            facility_id=facilities[2].id,
+            status="Collection Scheduled",
+            estimated_biogas_m3=m3_2,
+            estimated_electricity_kwh=kwh_2,
+            estimated_co2e_avoided_kg=co2_2,
+            created_at=now - timedelta(hours=3),
+        ),
+        BiogasRequest(
+            record_code="BIO-407",
+            waste_type="Mixed Organic",
+            weight_kg=185.0,
+            location="412 Elm Avenue, Compost Dock",
+            pickup_slot="Yesterday, 17:00 - 19:00",
+            generator_name="Saffron Table Bistro",
+            facility_id=facilities[0].id,
+            status="Collected",
+            estimated_biogas_m3=m3_3,
+            estimated_electricity_kwh=kwh_3,
+            estimated_co2e_avoided_kg=co2_3,
+            created_at=now - timedelta(days=1),
+        ),
+        BiogasRequest(
+            record_code="BIO-406",
+            waste_type="Bakery Waste",
+            weight_kg=620.0,
+            location="19 Baker Street, Rear Service Gate",
+            pickup_slot="2026-12-16, 17:00 - 19:00",
+            generator_name="Hearth & Crumb Bakery",
+            facility_id=facilities[2].id,
+            status="Biogas Verified",
+            estimated_biogas_m3=m3_4,
+            estimated_electricity_kwh=kwh_4,
+            estimated_co2e_avoided_kg=co2_4,
+            created_at=now - timedelta(days=2),
+        ),
+        BiogasRequest(
+            record_code="BIO-405",
+            waste_type="Vegetable Peels & Trimmings",
+            weight_kg=510.0,
+            location="750 Market Plaza, Loading Bay 2",
+            pickup_slot="2026-12-14, 15:00 - 17:00",
+            generator_name="Greenleaf Market",
+            facility_id=facilities[0].id,
+            status="Biogas Verified",
+            estimated_biogas_m3=m3_5,
+            estimated_electricity_kwh=kwh_5,
+            estimated_co2e_avoided_kg=co2_5,
+            created_at=now - timedelta(days=4),
+        ),
+    ]
+    db.session.add_all(biogas_requests)
+
+    records = [
+        DonationRecord(
+            date="2026-12-18",
+            record_id="REC-8921",
+            pathway="Food Donation",
+            item_or_waste_type="Multigrain Boules & Cinnamon Buns",
+            quantity_display="21 kg (64 meals)",
+            donor_or_generator="Hearth & Crumb Bakery",
+            recipient_or_facility="St. Jude Children's Home",
+            status="Delivered",
+            meals_saved=64,
+            waste_diverted_kg=0.0,
+            biogas_m3=0.0,
+            co2e_avoided_kg=48.0,
+        ),
+        DonationRecord(
+            date="2026-12-18",
+            record_id="REC-8920",
+            pathway="Food Donation",
+            item_or_waste_type="Roasted Squash Soup & Focaccia Meals",
+            quantity_display="40 meals",
+            donor_or_generator="Saffron Table Bistro",
+            recipient_or_facility="Hope Community Kitchen",
+            status="Delivered",
+            meals_saved=40,
+            waste_diverted_kg=0.0,
+            biogas_m3=0.0,
+            co2e_avoided_kg=34.0,
+        ),
+        DonationRecord(
+            date="2026-12-17",
+            record_id="REC-8919",
+            pathway="Food Donation",
+            item_or_waste_type="Seasonal Apples, Potatoes & Onions",
+            quantity_display="45 kg (112 meals)",
+            donor_or_generator="Greenleaf Market",
+            recipient_or_facility="Metro Food Rescue NGO",
+            status="Delivered",
+            meals_saved=112,
+            waste_diverted_kg=0.0,
+            biogas_m3=0.0,
+            co2e_avoided_kg=82.0,
+        ),
+        DonationRecord(
+            date="2026-12-16",
+            record_id="REC-8918",
+            pathway="Waste-to-Biogas",
+            item_or_waste_type="Bakery Waste",
+            quantity_display=f"620 kg ({m3_4} m3)",
+            donor_or_generator="Hearth & Crumb Bakery",
+            recipient_or_facility="EcoGrid Biomass Station",
+            status="Biogas Verified",
+            meals_saved=0,
+            waste_diverted_kg=620.0,
+            biogas_m3=m3_4,
+            co2e_avoided_kg=co2_4,
+        ),
+        DonationRecord(
+            date="2026-12-15",
+            record_id="REC-8917",
+            pathway="Food Donation",
+            item_or_waste_type="Whole Wheat Penne & Sauce Packs",
+            quantity_display="36 kg (100 meals)",
+            donor_or_generator="Verdant Grocers Co-op",
+            recipient_or_facility="Harbor Shelter Pantry",
+            status="Delivered",
+            meals_saved=100,
+            waste_diverted_kg=0.0,
+            biogas_m3=0.0,
+            co2e_avoided_kg=68.0,
+        ),
+        DonationRecord(
+            date="2026-12-14",
+            record_id="REC-8916",
+            pathway="Waste-to-Biogas",
+            item_or_waste_type="Vegetable Peels & Trimmings",
+            quantity_display=f"510 kg ({m3_5} m3)",
+            donor_or_generator="Greenleaf Market",
+            recipient_or_facility="VerdantLoop Anaerobic Digester",
+            status="Biogas Verified",
+            meals_saved=0,
+            waste_diverted_kg=510.0,
+            biogas_m3=m3_5,
+            co2e_avoided_kg=co2_5,
+        ),
+    ]
+    db.session.add_all(records)
+
+    forecasts = [
+        DemandForecastItem(
+            business_name="Hearth & Crumb Bakery",
+            item_name="Country Sourdough & Seeded Rye Loaves",
+            category="Baked Goods",
+            avg_daily_prepared=42.0,
+            avg_daily_sold=31.0,
+            predicted_surplus_qty=11.0,
+            unit="kg",
+            confidence_note="92% confidence - Recurring Thu/Fri evening surplus pattern",
+            peak_days="Thu, Fri",
+        ),
+        DemandForecastItem(
+            business_name="Saffron Table Bistro",
+            item_name="Lunch Buffet Lentil & Roasted Veg Meals",
+            category="Cooked Meals",
+            avg_daily_prepared=140.0,
+            avg_daily_sold=96.0,
+            predicted_surplus_qty=44.0,
+            unit="meals",
+            confidence_note="89% confidence - Mid-week post-lunch drop-off trend",
+            peak_days="Wed, Fri",
+        ),
+        DemandForecastItem(
+            business_name="Greenleaf Market",
+            item_name="Pre-Washed Leafy Greens & Salad Mixes",
+            category="Fresh Produce",
+            avg_daily_prepared=95.0,
+            avg_daily_sold=67.0,
+            predicted_surplus_qty=28.0,
+            unit="kg",
+            confidence_note="87% confidence - High turnover sensitivity on Tue/Thu restocks",
+            peak_days="Tue, Thu",
+        ),
+        DemandForecastItem(
+            business_name="Verdant Grocers Co-op",
+            item_name="Near-Best-By Grain & Legume Packs",
+            category="Packaged Items",
+            avg_daily_prepared=80.0,
+            avg_daily_sold=64.0,
+            predicted_surplus_qty=16.0,
+            unit="kg",
+            confidence_note="84% confidence - Weekly Friday shelf-rotation cycle",
+            peak_days="Fri, Sat",
+        ),
+    ]
+    db.session.add_all(forecasts)
+    db.session.commit()
+
+
+def reset_database() -> None:
+    """Clear all rows and re-seed initial demo data."""
+    db.session.query(FoodDonation).delete()
+    db.session.query(BiogasRequest).delete()
+    db.session.query(BiogasFacility).delete()
+    db.session.query(DonationRecord).delete()
+    db.session.query(DemandForecastItem).delete()
+    db.session.commit()
+    seed_database()

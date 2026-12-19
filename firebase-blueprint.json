@@ -1,0 +1,255 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Public workspace profile without PII for EcoNova role display and team attribution.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["donor", "receiver", "biogas-operator", "admin"] },
+        "organization": { "type": "string", "maxLength": 100 },
+        "disabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "disabled", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private PII record isolated to the user and administrators.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Server/bootstrap verified administrator capability document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "FoodListingRecord": {
+      "title": "FoodListingRecord",
+      "description": "Pathway 1 surplus food donation listing verified by preset safe storage duration and 3-item checklist (no temperature fields).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "donorType": { "type": "string", "enum": ["Restaurant", "Bakery", "Supermarket", "Catering Kitchen", "Event"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["cooked-meals", "fresh-produce", "baked-goods", "packaged-items"] },
+        "quantityValue": { "type": "number" },
+        "quantityUnit": { "type": "string", "enum": ["meals", "kg", "boxes"] },
+        "estimatedMeals": { "type": "number" },
+        "estimatedWeightKg": { "type": "number" },
+        "location": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "neighborhood": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "maxSafeHours": { "type": "number" },
+        "pickupWindow": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "checklistVerified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Listed", "Matched", "Picked Up", "Delivered"] },
+        "otpCode": { "type": "string", "minLength": 4, "maxLength": 4, "pattern": "^[0-9]{4}$" },
+        "trackingId": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchedReceiverId": { "type": "string", "maxLength": 64 },
+        "matchedReceiverName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "donorName",
+        "donorType",
+        "title",
+        "category",
+        "quantityValue",
+        "quantityUnit",
+        "estimatedMeals",
+        "estimatedWeightKg",
+        "location",
+        "neighborhood",
+        "maxSafeHours",
+        "pickupWindow",
+        "checklistVerified",
+        "status",
+        "otpCode",
+        "trackingId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WastePickupRecord": {
+      "title": "WastePickupRecord",
+      "description": "Pathway 2 unavoidable or expired organic waste routed to anaerobic biogas digestion.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "wasteType": { "type": "string", "enum": ["Vegetable Peels & Trimmings", "Expired Cooked Food", "Bakery Waste", "Mixed Organic"] },
+        "weightKg": { "type": "number" },
+        "pickupLocation": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "pickupSlot": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "facilityId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "facilityName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Collection Scheduled", "Collected", "Processing", "Biogas Verified"] },
+        "estimatedBiogasM3": { "type": "number" },
+        "verifiedBiogasM3": { "type": "number" },
+        "electricityKwh": { "type": "number" },
+        "co2OffsetKg": { "type": "number" },
+        "trackingId": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "businessName",
+        "wasteType",
+        "weightKg",
+        "pickupLocation",
+        "pickupSlot",
+        "facilityId",
+        "facilityName",
+        "status",
+        "estimatedBiogasM3",
+        "verifiedBiogasM3",
+        "electricityKwh",
+        "co2OffsetKg",
+        "trackingId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TrackingEntry": {
+      "title": "TrackingEntry",
+      "description": "Real-time chain-of-custody tracking entry across Food Donation and Waste-to-Biogas.",
+      "type": "object",
+      "properties": {
+        "trackingId": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "linkedEntityId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pathway": { "type": "string", "enum": ["Food Donation", "Waste-to-Biogas"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["Pending / Logged", "Confirmed / Assigned", "In Transit / Picked Up", "Completed / Delivered", "Cancelled / Rerouted"] },
+        "otpCode": { "type": "string", "minLength": 4, "maxLength": 4, "pattern": "^[0-9]{4}$" },
+        "donorOrGenerator": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "destinationName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "trackingId",
+        "linkedEntityId",
+        "ownerUid",
+        "pathway",
+        "title",
+        "status",
+        "otpCode",
+        "donorOrGenerator",
+        "destinationName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DonationCertificate": {
+      "title": "DonationCertificate",
+      "description": "Completed delivery or verified biogas yield audit certificate.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pathway": { "type": "string", "enum": ["Food Donation", "Waste-to-Biogas"] },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "itemOrWasteType": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "quantityLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "donorOrGenerator": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "recipientOrFacility": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mealsCount": { "type": "number" },
+        "wasteKg": { "type": "number" },
+        "co2OffsetKg": { "type": "number" },
+        "status": { "type": "string", "enum": ["Delivered", "Biogas Verified"] },
+        "trackingId": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "pathway",
+        "date",
+        "itemOrWasteType",
+        "quantityLabel",
+        "donorOrGenerator",
+        "recipientOrFacility",
+        "mealsCount",
+        "wasteKg",
+        "co2OffsetKg",
+        "status",
+        "createdAt"
+      ]
+    },
+    "AuditRecord": {
+      "title": "AuditRecord",
+      "description": "Immutable compliance & chain-of-custody audit log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "actorRole": { "type": "string", "enum": ["donor", "receiver", "biogas-operator", "admin"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "pathway": { "type": "string", "enum": ["Food Donation", "Waste-to-Biogas", "System"] },
+        "note": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorName", "actorRole", "action", "targetId", "pathway", "note", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public-safe user workspace profile without PII."
+    },
+    "/users/{userId}/private/{infoId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated private user PII (email), accessible only by owner or admin."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Verified admin marker collection."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/FoodListingRecord" },
+      "description": "Pathway 1 surplus food listings with preset safe windows and 3-item safety checks."
+    },
+    "/wasteRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/WastePickupRecord" },
+      "description": "Pathway 2 waste-to-biogas pickup and methane yield batches."
+    },
+    "/trackingItems/{trackingId}": {
+      "schema": { "$ref": "#/entities/TrackingEntry" },
+      "description": "Real-time pickup and delivery tracking records."
+    },
+    "/donationRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/DonationCertificate" },
+      "description": "Verified food delivery and biogas yield audit certificates."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditRecord" },
+      "description": "Immutable append-only audit log of user and operator actions."
+    }
+  }
+}

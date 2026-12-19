@@ -1,0 +1,1 @@
+# EcoNova backend utilities package

@@ -1,0 +1,371 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Hardened Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'gullapudilikhith46@gmail.com'
+      );
+    }
+
+    function hasWorkspaceReadRole() {
+      return isVerifiedUser() && (
+        isAdmin() ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['receiver', 'biogas-operator']
+        )
+      );
+    }
+
+    // 3. Entity Validation Blueprints (no existing() or diff() inside helpers)
+    function isValidUserPublic(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'disabled', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'organization', 'disabled', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        data.role in ['donor', 'receiver', 'biogas-operator', 'admin'] &&
+        (!('organization' in data) || (data.organization is string && data.organization.size() <= 100)) &&
+        data.disabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFoodListing(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'donorName', 'donorType', 'title', 'category',
+          'quantityValue', 'quantityUnit', 'estimatedMeals', 'estimatedWeightKg',
+          'location', 'neighborhood', 'maxSafeHours', 'pickupWindow',
+          'checklistVerified', 'status', 'otpCode', 'trackingId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'donorName', 'donorType', 'title', 'category',
+          'quantityValue', 'quantityUnit', 'estimatedMeals', 'estimatedWeightKg',
+          'location', 'neighborhood', 'maxSafeHours', 'pickupWindow',
+          'checklistVerified', 'status', 'otpCode', 'trackingId',
+          'matchedReceiverId', 'matchedReceiverName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.donorName is string && data.donorName.size() >= 1 && data.donorName.size() <= 120 &&
+        data.donorType in ['Restaurant', 'Bakery', 'Supermarket', 'Catering Kitchen', 'Event'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.category in ['cooked-meals', 'fresh-produce', 'baked-goods', 'packaged-items'] &&
+        data.quantityValue is number && data.quantityValue > 0 && data.quantityValue <= 100000 &&
+        data.quantityUnit in ['meals', 'kg', 'boxes'] &&
+        data.estimatedMeals is number && data.estimatedMeals >= 0 &&
+        data.estimatedWeightKg is number && data.estimatedWeightKg >= 0 &&
+        data.location is string && data.location.size() >= 1 && data.location.size() <= 200 &&
+        data.neighborhood is string && data.neighborhood.size() >= 1 && data.neighborhood.size() <= 100 &&
+        data.maxSafeHours in [4, 24, 36, 72] &&
+        data.pickupWindow is string && data.pickupWindow.size() >= 1 && data.pickupWindow.size() <= 100 &&
+        data.checklistVerified == true &&
+        data.status in ['Listed', 'Matched', 'Picked Up', 'Delivered'] &&
+        data.otpCode is string && data.otpCode.matches('^[0-9]{4}$') &&
+        isValidId(data.trackingId) &&
+        (!('matchedReceiverId' in data) || (data.matchedReceiverId is string && data.matchedReceiverId.size() <= 64)) &&
+        (!('matchedReceiverName' in data) || (data.matchedReceiverName is string && data.matchedReceiverName.size() <= 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWasteRequest(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'businessName', 'wasteType', 'weightKg',
+          'pickupLocation', 'pickupSlot', 'facilityId', 'facilityName',
+          'status', 'estimatedBiogasM3', 'verifiedBiogasM3', 'electricityKwh',
+          'co2OffsetKg', 'trackingId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'businessName', 'wasteType', 'weightKg',
+          'pickupLocation', 'pickupSlot', 'facilityId', 'facilityName',
+          'status', 'estimatedBiogasM3', 'verifiedBiogasM3', 'electricityKwh',
+          'co2OffsetKg', 'trackingId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120 &&
+        data.wasteType in ['Vegetable Peels & Trimmings', 'Expired Cooked Food', 'Bakery Waste', 'Mixed Organic'] &&
+        data.weightKg is number && data.weightKg > 0 && data.weightKg <= 100000 &&
+        data.pickupLocation is string && data.pickupLocation.size() >= 1 && data.pickupLocation.size() <= 200 &&
+        data.pickupSlot is string && data.pickupSlot.size() >= 1 && data.pickupSlot.size() <= 100 &&
+        data.facilityId is string && data.facilityId.size() >= 1 && data.facilityId.size() <= 64 &&
+        data.facilityName is string && data.facilityName.size() >= 1 && data.facilityName.size() <= 120 &&
+        data.status in ['Collection Scheduled', 'Collected', 'Processing', 'Biogas Verified'] &&
+        data.estimatedBiogasM3 is number && data.estimatedBiogasM3 >= 0 &&
+        data.verifiedBiogasM3 is number && data.verifiedBiogasM3 >= 0 &&
+        data.electricityKwh is number && data.electricityKwh >= 0 &&
+        data.co2OffsetKg is number && data.co2OffsetKg >= 0 &&
+        isValidId(data.trackingId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTrackingEntry(data) {
+      return data.keys().hasAll([
+          'trackingId', 'linkedEntityId', 'ownerUid', 'pathway', 'title',
+          'status', 'otpCode', 'donorOrGenerator', 'destinationName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'trackingId', 'linkedEntityId', 'ownerUid', 'pathway', 'title',
+          'status', 'otpCode', 'donorOrGenerator', 'destinationName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.trackingId) &&
+        isValidId(data.linkedEntityId) &&
+        isValidId(data.ownerUid) &&
+        data.pathway in ['Food Donation', 'Waste-to-Biogas'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.status in ['Pending / Logged', 'Confirmed / Assigned', 'In Transit / Picked Up', 'Completed / Delivered', 'Cancelled / Rerouted'] &&
+        data.otpCode is string && data.otpCode.matches('^[0-9]{4}$') &&
+        data.donorOrGenerator is string && data.donorOrGenerator.size() >= 1 && data.donorOrGenerator.size() <= 120 &&
+        data.destinationName is string && data.destinationName.size() >= 1 && data.destinationName.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDonationRecord(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'pathway', 'date', 'itemOrWasteType', 'quantityLabel',
+          'donorOrGenerator', 'recipientOrFacility', 'mealsCount', 'wasteKg',
+          'co2OffsetKg', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'pathway', 'date', 'itemOrWasteType', 'quantityLabel',
+          'donorOrGenerator', 'recipientOrFacility', 'mealsCount', 'wasteKg',
+          'co2OffsetKg', 'status', 'trackingId', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.pathway in ['Food Donation', 'Waste-to-Biogas'] &&
+        data.date is string && data.date.size() >= 8 && data.date.size() <= 20 &&
+        data.itemOrWasteType is string && data.itemOrWasteType.size() >= 1 && data.itemOrWasteType.size() <= 160 &&
+        data.quantityLabel is string && data.quantityLabel.size() >= 1 && data.quantityLabel.size() <= 60 &&
+        data.donorOrGenerator is string && data.donorOrGenerator.size() >= 1 && data.donorOrGenerator.size() <= 120 &&
+        data.recipientOrFacility is string && data.recipientOrFacility.size() >= 1 && data.recipientOrFacility.size() <= 120 &&
+        data.mealsCount is number && data.mealsCount >= 0 &&
+        data.wasteKg is number && data.wasteKg >= 0 &&
+        data.co2OffsetKg is number && data.co2OffsetKg >= 0 &&
+        data.status in ['Delivered', 'Biogas Verified'] &&
+        (!('trackingId' in data) || (data.trackingId is string && data.trackingId.size() <= 32)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'actorUid', 'actorName', 'actorRole', 'action', 'targetId', 'pathway', 'note', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'actorUid', 'actorName', 'actorRole', 'action', 'targetId', 'pathway', 'note', 'lat', 'lng', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.actorUid) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+        data.actorRole in ['donor', 'receiver', 'biogas-operator', 'admin'] &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 64 &&
+        data.pathway in ['Food Donation', 'Waste-to-Biogas', 'System'] &&
+        data.note is string && data.note.size() >= 1 && data.note.size() <= 280 &&
+        (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90)) &&
+        (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180)) &&
+        data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserPublic(incoming()) &&
+        request.auth.uid == userId &&
+        incoming().uid == request.auth.uid &&
+        incoming().disabled == false &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().role in ['donor', 'receiver', 'biogas-operator'] || isAdmin());
+      allow update: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserPublic(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            request.auth.uid == userId &&
+            incoming().role == existing().role &&
+            incoming().disabled == existing().disabled &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'organization', 'updatedAt'])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'disabled', 'displayName', 'organization', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/{infoId} {
+        allow get: if isValidId(userId) && isValidId(infoId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+        allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(infoId) && isVerifiedUser() &&
+          isValidUserPrivate(incoming()) &&
+          request.auth.uid == userId &&
+          incoming().uid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(infoId) && isVerifiedUser() &&
+          isValidUserPrivate(incoming()) &&
+          (request.auth.uid == userId || isAdmin()) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(infoId) && isAdmin();
+      }
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /listings/{listingId} {
+      allow get: if isValidId(listingId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || hasWorkspaceReadRole());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || hasWorkspaceReadRole());
+      allow create: if isValidId(listingId) && isVerifiedUser() &&
+        isValidFoodListing(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().id == listingId &&
+        incoming().status == 'Listed' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(listingId) && isVerifiedUser() &&
+        isValidFoodListing(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status != 'Delivered' &&
+            (
+              (hasWorkspaceReadRole() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchedReceiverId', 'matchedReceiverName', 'updatedAt'])) ||
+              (existing().ownerUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isValidId(listingId) && isAdmin();
+    }
+
+    match /wasteRequests/{requestId} {
+      allow get: if isValidId(requestId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || hasWorkspaceReadRole());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || hasWorkspaceReadRole());
+      allow create: if isValidId(requestId) && isVerifiedUser() &&
+        isValidWasteRequest(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().id == requestId &&
+        incoming().status == 'Collection Scheduled' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId) && isVerifiedUser() &&
+        isValidWasteRequest(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status != 'Biogas Verified' &&
+            hasWorkspaceReadRole() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedBiogasM3', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    match /trackingItems/{trackingId} {
+      allow get: if isValidId(trackingId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || hasWorkspaceReadRole());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || hasWorkspaceReadRole());
+      allow create: if isValidId(trackingId) && isVerifiedUser() &&
+        isValidTrackingEntry(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().trackingId == trackingId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(trackingId) && isVerifiedUser() &&
+        isValidTrackingEntry(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().trackingId == existing().trackingId &&
+        incoming().linkedEntityId == existing().linkedEntityId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status != 'Completed / Delivered' &&
+            existing().status != 'Cancelled / Rerouted' &&
+            hasWorkspaceReadRole() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(trackingId) && isAdmin();
+    }
+
+    match /donationRecords/{recordId} {
+      allow get: if isValidId(recordId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || hasWorkspaceReadRole());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || hasWorkspaceReadRole());
+      allow create: if isValidId(recordId) && isVerifiedUser() &&
+        isValidDonationRecord(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().id == recordId &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isVerifiedUser() && (existing().actorUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.actorUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(logId) && isVerifiedUser() &&
+        isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
