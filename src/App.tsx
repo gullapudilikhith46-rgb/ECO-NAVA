@@ -13,7 +13,10 @@ import {
   PrefillListingData,
 } from './components/FoodDonationPage';
 import { Navbar } from './components/Navbar';
-import { NotificationCenter } from './components/NotificationCenter';
+import { NotificationBell } from './components/NotificationBell';
+import { NotificationDrawer } from './components/NotificationDrawer';
+import { NotificationSettingsModal } from './components/NotificationSettingsModal';
+import { NotificationToast } from './components/NotificationToast';
 import { OverviewPage } from './components/OverviewPage';
 import { TrackingSystemPage } from './components/TrackingSystemPage';
 import { AiDispatchHubPage } from './components/AiDispatchHubPage';
@@ -28,11 +31,16 @@ import { ComplaintsPage } from './components/ComplaintsPage';
 import { IntelligenceCenterPage } from './components/IntelligenceCenterPage';
 import { NextGenHubPage } from './components/NextGenHubPage';
 import { NgoReceiverPortalPage } from './components/NgoReceiverPortalPage';
+import { V42PlatformHubPage } from './components/V42PlatformHubPage';
+import { ExpressRescuePage } from './components/ExpressRescuePage';
+import { AccessibilityToolbarModal } from './components/AccessibilityToolbarModal';
+import { VoiceStudioModal } from './components/VoiceStudioModal';
 import { ProfileModal } from './components/ProfileModal';
 import { AuthPortalPage } from './components/auth/AuthPortalPage';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { useAuth } from './contexts/AuthContext';
 import { useLocale } from './contexts/LocaleContext';
+import { useNotifications } from './context/NotificationContext';
 import {
   INITIAL_BIOGAS_FACILITIES,
   INITIAL_BIOGAS_MONTHLY,
@@ -43,8 +51,8 @@ import {
   INITIAL_TRACKING_ITEMS,
   INITIAL_WASTE_REQUESTS,
 } from './data/mockData';
-import { useDistanceNotifications } from './hooks/useDistanceNotifications';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { evaluateNewListingNotification } from './utils/notificationEngine';
 import { econovaApi } from './services/api';
 import {
   appendAuditLogToFirestore,
@@ -105,6 +113,7 @@ const PATH_TO_TAB: Record<string, NavTab> = {
   '/intelligence': 'intelligence-center',
   '/next-gen': 'next-gen-hub',
   '/ngo-portal': 'ngo-portal',
+  '/v42': 'v42-hub',
 };
 
 const TAB_TO_PATH: Record<NavTab, string> = {
@@ -125,11 +134,17 @@ const TAB_TO_PATH: Record<NavTab, string> = {
   'intelligence-center': '/intelligence',
   'next-gen-hub': '/next-gen',
   'ngo-portal': '/ngo-portal',
+  'v42-hub': '/v42',
 };
 
 function resolveInitialTab(): NavTab {
   if (typeof window === 'undefined') return 'overview';
   return PATH_TO_TAB[window.location.pathname] ?? 'overview';
+}
+
+function resolveExpressToken(pathname: string): string | null {
+  const match = pathname.match(/^\/express\/([a-zA-Z0-9_-]+)/);
+  return match ? match[1] : null;
 }
 
 export default function App() {
@@ -142,9 +157,19 @@ export default function App() {
     closeAuthView,
   } = useAuth();
   const { t } = useLocale();
+  const {
+    notify,
+    preferences: notifPrefs,
+    userLocation: notifUserLocation,
+    setMonitoredListings,
+    registerActionHandler,
+  } = useNotifications();
   const isOnline = useOnlineStatus();
 
   const [activeTab, setActiveTab] = useState<NavTab>(resolveInitialTab);
+  const [expressToken, setExpressToken] = useState<string | null>(() =>
+    typeof window === 'undefined' ? null : resolveExpressToken(window.location.pathname)
+  );
   const [adminRolePreview, setAdminRolePreview] = useState<UserRole>('admin');
   const [openCreateFormOnDonation, setOpenCreateFormOnDonation] = useState(false);
 
@@ -178,6 +203,8 @@ export default function App() {
   const [prefillListing, setPrefillListing] = useState<PrefillListingData | null>(null);
   const [prefillScan, setPrefillScan] = useState<WasteScanRecord | null>(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showAccessibilityModal, setShowAccessibilityModal] = useState(false);
+  const [showVoiceStudio, setShowVoiceStudio] = useState(false);
 
   const effectiveRole: UserRole =
     user?.role === 'admin' ? adminRolePreview : user?.role ?? 'donor';
@@ -192,6 +219,12 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       const p = window.location.pathname;
+      const nextExpress = resolveExpressToken(p);
+      setExpressToken(nextExpress);
+      if (nextExpress) {
+        closeAuthView();
+        return;
+      }
       if (p === '/login') openAuthView('login');
       else if (p === '/register') openAuthView('register');
       else if (p === '/forgot-password') openAuthView('forgot-password');
@@ -321,15 +354,12 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const notificationEngine = useDistanceNotifications({
-    trackingItems,
-    listings,
-    referenceCoords: userCoords,
-    liveTrackingCoords,
-    nowMs,
-  });
+  // Sync active food listings into NotificationContext for 60s background expiry scanning
+  useEffect(() => {
+    setMonitoredListings(listings);
+  }, [listings, setMonitoredListings]);
 
-  const handleNavigate = (tab: NavTab, openCreateForm = false) => {
+  const handleNavigate = useCallback((tab: NavTab, openCreateForm = false) => {
     closeAuthView();
     setActiveTab(tab);
     setOpenCreateFormOnDonation(openCreateForm);
@@ -340,13 +370,35 @@ export default function App() {
       }
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, [closeAuthView]);
 
-  const handleOpenTracking = (trackingId: string) => {
+  const handleOpenTracking = useCallback((trackingId: string) => {
     closeAuthView();
     setSelectedTrackingId(trackingId);
     handleNavigate('tracking-map', false);
-  };
+  }, [closeAuthView, handleNavigate]);
+
+  // Register deep-link action handler for notification drawer & toast "Open" buttons
+  useEffect(() => {
+    registerActionHandler((actionUrl) => {
+      try {
+        const parsed = new URL(actionUrl, window.location.origin);
+        const trackingParam = parsed.searchParams.get('trackingId');
+        if (trackingParam) {
+          handleOpenTracking(trackingParam);
+          return;
+        }
+        const matchedTab = PATH_TO_TAB[parsed.pathname];
+        if (matchedTab) {
+          handleNavigate(matchedTab, false);
+          return;
+        }
+      } catch {
+        // Fallback to overview on malformed URL
+      }
+      handleNavigate('overview', false);
+    });
+  }, [handleNavigate, handleOpenTracking, registerActionHandler]);
 
   const handleRoleChange = (nextRole: UserRole) => {
     if (user?.role === 'admin') {
@@ -397,6 +449,14 @@ export default function App() {
         if (createdTrk) void saveTrackingToFirestore(createdTrk).catch(() => {});
       }
       void saveListingToFirestore(res.listing).catch(() => {});
+      const listingAlert = evaluateNewListingNotification(
+        res.listing,
+        notifUserLocation,
+        notifPrefs
+      );
+      if (listingAlert) {
+        notify(listingAlert);
+      }
       syncAuditList(res);
       setOpenCreateFormOnDonation(false);
     } catch (err) {
@@ -434,6 +494,21 @@ export default function App() {
           'Confirmed / Assigned'
         ).catch(() => {});
       }
+      notify({
+        title: `Listing Claimed: ${res.listing.title}`,
+        message: `${receiver.name} claimed pickup for ${pickupTime}.`,
+        type: 'pickup_status',
+        priority: 'medium',
+        actionUrl: res.listing.trackingId
+          ? `/tracking-map?trackingId=${encodeURIComponent(res.listing.trackingId)}`
+          : '/food-donation',
+        metadata: {
+          listingId: res.listing.id,
+          trackingId: res.listing.trackingId,
+          status: res.listing.status,
+          distanceKm: res.listing.distanceKm,
+        },
+      });
       syncAuditList(res);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Failed to claim listing.');
@@ -536,6 +611,20 @@ export default function App() {
           nextStatus === 'Delivered' ? 'Completed / Delivered' : 'In Transit / Picked Up'
         ).catch(() => {});
       }
+      notify({
+        title: `Status Updated: ${res.listing.title}`,
+        message: `Donation status moved to ${nextStatus}.`,
+        type: 'pickup_status',
+        priority: nextStatus === 'Delivered' ? 'low' : 'medium',
+        actionUrl: res.listing.trackingId
+          ? `/tracking-map?trackingId=${encodeURIComponent(res.listing.trackingId)}`
+          : '/donation-records',
+        metadata: {
+          listingId: res.listing.id,
+          trackingId: res.listing.trackingId,
+          status: nextStatus,
+        },
+      });
       syncAuditList(res);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Failed to update donation status.');
@@ -556,6 +645,14 @@ export default function App() {
       setWasteRequests((prev) => [res.wasteRequest, ...prev]);
       if (res.trackingItems) setTrackingItems(res.trackingItems);
       void saveWasteRequestToFirestore(res.wasteRequest).catch(() => {});
+      notify({
+        title: 'Routed to Biogas Recovery',
+        message: `Batch ${res.wasteRequest.id} (${res.wasteRequest.weightKg} kg) diverted to biogas conversion.`,
+        type: 'biogas_route',
+        priority: 'high',
+        actionUrl: '/waste-to-biogas',
+        metadata: { listingId: res.removedListingId, status: 'Routed to Biogas' },
+      });
       syncAuditList(res);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Failed to reroute listing to biogas.');
@@ -748,6 +845,19 @@ export default function App() {
     }
   };
 
+  if (expressToken) {
+    return (
+      <ExpressRescuePage
+        qrToken={expressToken}
+        onExitToHome={() => {
+          window.history.pushState({}, '', '/');
+          setExpressToken(null);
+          setActiveTab('overview');
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
       {mapsQuotaExceeded && (
@@ -783,23 +893,9 @@ export default function App() {
         role={effectiveRole}
         onChangeRole={handleRoleChange}
         onOpenProfile={() => setShowProfileModal(true)}
-        notificationSlot={
-          <NotificationCenter
-            notifications={notificationEngine.notifications}
-            unreadCount={notificationEngine.unreadCount}
-            preferences={notificationEngine.preferences}
-            browserPermission={notificationEngine.browserPermission}
-            onUpdatePreferences={notificationEngine.updatePreferences}
-            onRequestBrowserPermission={notificationEngine.requestBrowserPermission}
-            onMarkRead={notificationEngine.markAsRead}
-            onMarkAllRead={notificationEngine.markAllRead}
-            onDismiss={notificationEngine.dismissAlert}
-            onSnooze={notificationEngine.snoozeAlert}
-            onResetDemoAlerts={notificationEngine.resetDemoAlerts}
-            onOpenOnMap={handleOpenTracking}
-            onViewTracking={handleOpenTracking}
-          />
-        }
+        onOpenAccessibility={() => setShowAccessibilityModal(true)}
+        onOpenVoiceStudio={() => setShowVoiceStudio(true)}
+        notificationSlot={<NotificationBell />}
       />
 
       {apiError && (
@@ -1059,6 +1155,12 @@ export default function App() {
                 onNavigateSupport={() => handleNavigate('complaints', false)}
               />
             )}
+
+            {activeTab === 'v42-hub' && (
+              <V42PlatformHubPage
+                onOpenVoiceStudio={() => setShowVoiceStudio(true)}
+              />
+            )}
           </>
         )}
       </main>
@@ -1133,6 +1235,14 @@ export default function App() {
         open={showProfileModal}
         onClose={() => setShowProfileModal(false)}
       />
+      <AccessibilityToolbarModal
+        open={showAccessibilityModal}
+        onClose={() => setShowAccessibilityModal(false)}
+      />
+      <VoiceStudioModal
+        open={showVoiceStudio}
+        onClose={() => setShowVoiceStudio(false)}
+      />
 
       <AIAssistantDrawer
         role={effectiveRole}
@@ -1146,6 +1256,9 @@ export default function App() {
         onOpenTracking={handleOpenTracking}
         onOpenComplaints={() => handleNavigate('complaints', false)}
       />
+      <NotificationDrawer />
+      <NotificationToast />
+      <NotificationSettingsModal />
     </div>
   );
 }

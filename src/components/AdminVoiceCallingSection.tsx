@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -10,13 +11,16 @@ import {
   PhoneMissed,
   PhoneOff,
   PhoneOutgoing,
+  Play,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Volume2,
+  XCircle,
 } from 'lucide-react';
 import { econovaApi } from '../services/api.ts';
 import type {
+  VoiceCallingScheduleConfig,
   VoiceCallRecord,
   VoiceCallStats,
   VoiceCallType,
@@ -36,6 +40,7 @@ const CALL_STATUS_STYLE: Record<VoiceCallRecord['status'], string> = {
   'in-progress': 'bg-blue-100 text-blue-800',
   missed: 'bg-stone-200 text-stone-700',
   failed: 'bg-red-100 text-red-800',
+  cancelled: 'bg-stone-200 text-stone-600 line-through',
   'opted-out': 'bg-stone-100 text-stone-600',
   'blocked-unconfigured': 'bg-amber-50 text-amber-900 border border-amber-200',
 };
@@ -88,7 +93,17 @@ export const AdminVoiceCallingSection: React.FC<AdminVoiceCallingSectionProps> =
   const [triggerBookingId, setTriggerBookingId] = useState('');
   const [triggerType, setTriggerType] = useState<Exclude<VoiceCallType, 'admin-test'>>('appointment-reminder');
   const [triggerLang, setTriggerLang] = useState<'' | VoiceLanguage>('');
+  const [triggerScheduledFor, setTriggerScheduledFor] = useState('');
+  const [queueNextWindow, setQueueNextWindow] = useState(true);
   const [triggering, setTriggering] = useState(false);
+
+  // Calling timeline scheduler configuration
+  const [scheduleDraft, setScheduleDraft] = useState<VoiceCallingScheduleConfig | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [runningScheduler, setRunningScheduler] = useState(false);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [rescheduleId, setRescheduleId] = useState<string | null>(null);
+  const [rescheduleValue, setRescheduleValue] = useState('');
 
   // Preview TTS
   const [previewing, setPreviewing] = useState(false);
@@ -107,6 +122,9 @@ export const AdminVoiceCallingSection: React.FC<AdminVoiceCallingSectionProps> =
         }),
       ]);
       setStatus(statusRes);
+      if (statusRes.scheduleConfig) {
+        setScheduleDraft(statusRes.scheduleConfig);
+      }
       setCalls(callsRes.calls);
       setStats(callsRes.stats);
     } catch (err) {
@@ -150,18 +168,116 @@ export const AdminVoiceCallingSection: React.FC<AdminVoiceCallingSectionProps> =
     setError(null);
     setNotice(null);
     try {
+      const isoScheduled = triggerScheduledFor ? new Date(triggerScheduledFor).toISOString() : undefined;
       const res = await econovaApi.voice.triggerCall({
         bookingId: triggerBookingId,
         callType: triggerType,
         language: triggerLang || undefined,
+        scheduledFor: isoScheduled,
+        queueForNextWindow: queueNextWindow,
       });
-      setNotice(`Call ${res.call.id} submitted to Exotel for ${triggerBookingId}.`);
+      setNotice(
+        res.scheduled
+          ? `Call ${res.call.id} scheduled for ${
+              res.call.scheduledFor ? new Date(res.call.scheduledFor).toLocaleString() : 'next allowed IST window'
+            }${res.adjustedForCallingWindow ? ' (clamped to permitted IST hours).' : '.'}`
+          : `Call ${res.call.id} submitted to Exotel for ${triggerBookingId}.`
+      );
+      setTriggerScheduledFor('');
       void loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to trigger customer voice call.');
       void loadData();
     } finally {
       setTriggering(false);
+    }
+  };
+
+  const handleSaveSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scheduleDraft) return;
+    setSavingSchedule(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await econovaApi.voice.updateSchedule({
+        enabled: scheduleDraft.enabled,
+        allowedWindowStartIst: scheduleDraft.allowedWindowStartIst,
+        allowedWindowEndIst: scheduleDraft.allowedWindowEndIst,
+        reminderLeadMinutes: scheduleDraft.reminderLeadMinutes,
+        missedPickupGraceMinutes: scheduleDraft.missedPickupGraceMinutes,
+        surveyDelayMinutes: scheduleDraft.surveyDelayMinutes,
+        rescheduleFollowupDelayMinutes: scheduleDraft.rescheduleFollowupDelayMinutes,
+        pollIntervalSeconds: scheduleDraft.pollIntervalSeconds,
+        maxRetries: scheduleDraft.maxRetries,
+        retryDelayMinutes: scheduleDraft.retryDelayMinutes,
+      });
+      setScheduleDraft(res.scheduleConfig);
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              allowedCallingWindowIst: `${res.scheduleConfig.allowedWindowStartIst} – ${res.scheduleConfig.allowedWindowEndIst} IST`,
+              scheduleConfig: res.scheduleConfig,
+              scheduler: res.scheduler,
+            }
+          : prev
+      );
+      setNotice('AI calling timeline and scheduler rules saved.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update calling timeline.');
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
+  const handleRunSchedulerNow = async () => {
+    setRunningScheduler(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await econovaApi.voice.runScheduler();
+      const s = res.summary;
+      setNotice(
+        `Scheduler cycle complete: ${s.dispatched} dispatched, ${s.remindersScheduled} reminders queued, ${s.missedScheduled} missed follow-ups queued, ${s.deferred} deferred outside window, ${s.skippedUnconfigured} awaiting Exotel config, ${s.cancelledStale} stale cancelled.`
+      );
+      void loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to run voice call scheduler.');
+    } finally {
+      setRunningScheduler(false);
+    }
+  };
+
+  const handleCancelCall = async (callId: string) => {
+    setCancellingId(callId);
+    setError(null);
+    try {
+      await econovaApi.voice.cancelCall(callId, 'Cancelled by admin from calling timeline.');
+      setNotice(`Cancelled scheduled call ${callId}.`);
+      void loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to cancel scheduled call.');
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
+  const handleRescheduleCall = async (callId: string) => {
+    if (!rescheduleValue) return;
+    setError(null);
+    try {
+      const res = await econovaApi.voice.rescheduleCall(callId, new Date(rescheduleValue).toISOString());
+      setNotice(
+        `Rescheduled ${callId} to ${res.call.scheduledFor ? new Date(res.call.scheduledFor).toLocaleString() : 'updated time'}${
+          res.adjustedForCallingWindow ? ' (adjusted to permitted IST hours).' : '.'
+        }`
+      );
+      setRescheduleId(null);
+      setRescheduleValue('');
+      void loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reschedule call.');
     }
   };
 
@@ -306,6 +422,191 @@ export const AdminVoiceCallingSection: React.FC<AdminVoiceCallingSectionProps> =
         </div>
       </div>
 
+      {/* Calling Timeline & Auto-Scheduler */}
+      {scheduleDraft && (
+        <section className="rounded-xl border border-stone-200 bg-white p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+                <CalendarClock className="h-4 w-4 text-[#1B4332]" />
+                AI Calling Timeline &amp; Auto-Scheduler
+              </h3>
+              <p className="mt-1 text-xs text-stone-500">
+                Automatically queues confirmations, pre-pickup reminders, missed-pickup follow-ups, reschedule confirmations, and post-completion surveys — strictly inside permitted IST hours.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {status?.scheduler && (
+                <span
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${
+                    status.scheduler.currentlyWithinAllowedWindow
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-900'
+                  }`}
+                >
+                  {status.scheduler.currentIstTime} ·{' '}
+                  {status.scheduler.currentlyWithinAllowedWindow ? 'Window Open' : 'Outside Hours (Deferred)'}
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={runningScheduler}
+                onClick={() => void handleRunSchedulerNow()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#1B4332] bg-white px-3 py-1.5 text-xs font-medium text-[#1B4332] hover:bg-emerald-50 disabled:opacity-60"
+              >
+                {runningScheduler ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                Run Scheduler Now
+              </button>
+            </div>
+          </div>
+
+          {status?.scheduler && (
+            <div className="mt-3 grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-2.5">
+                <p className="text-[11px] text-stone-500">Auto-Scheduler</p>
+                <p className="mt-0.5 font-semibold text-stone-900">
+                  {status.scheduler.running ? 'Active' : 'Paused'}
+                </p>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-2.5">
+                <p className="text-[11px] text-stone-500">Due Now</p>
+                <p className="mt-0.5 font-semibold tabular-nums text-amber-700">
+                  {status.scheduler.pendingDueCount}
+                </p>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-2.5">
+                <p className="text-[11px] text-stone-500">Scheduled Ahead</p>
+                <p className="mt-0.5 font-semibold tabular-nums text-[#1B4332]">
+                  {status.scheduler.scheduledFutureCount}
+                </p>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-2.5">
+                <p className="text-[11px] text-stone-500">Next Window Start</p>
+                <p className="mt-0.5 font-semibold text-stone-800">
+                  {new Date(status.scheduler.nextAllowedWindowStartIso).toLocaleString()}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <form onSubmit={handleSaveSchedule} className="mt-4 space-y-3 border-t border-stone-100 pt-3">
+            <label className="flex items-center gap-2 text-xs font-medium text-stone-800">
+              <input
+                type="checkbox"
+                checked={scheduleDraft.enabled}
+                onChange={(e) => setScheduleDraft((p) => (p ? { ...p, enabled: e.target.checked } : p))}
+                className="h-4 w-4 accent-[#1B4332]"
+              />
+              Enable automatic timeline scheduling (reminders, missed-pickup follow-ups, surveys)
+            </label>
+            <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4 lg:grid-cols-7">
+              <label className="space-y-1">
+                <span className="block text-[11px] text-stone-500">Window Start (IST)</span>
+                <input
+                  type="time"
+                  value={scheduleDraft.allowedWindowStartIst}
+                  onChange={(e) =>
+                    setScheduleDraft((p) => (p ? { ...p, allowedWindowStartIst: e.target.value } : p))
+                  }
+                  className="w-full rounded-lg border border-stone-300 px-2 py-1.5"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[11px] text-stone-500">Window End (IST)</span>
+                <input
+                  type="time"
+                  value={scheduleDraft.allowedWindowEndIst}
+                  onChange={(e) =>
+                    setScheduleDraft((p) => (p ? { ...p, allowedWindowEndIst: e.target.value } : p))
+                  }
+                  className="w-full rounded-lg border border-stone-300 px-2 py-1.5"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[11px] text-stone-500">Reminder Lead (m)</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={1440}
+                  value={scheduleDraft.reminderLeadMinutes}
+                  onChange={(e) =>
+                    setScheduleDraft((p) => (p ? { ...p, reminderLeadMinutes: Number(e.target.value) } : p))
+                  }
+                  className="w-full rounded-lg border border-stone-300 px-2 py-1.5"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[11px] text-stone-500">Missed Grace (m)</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={720}
+                  value={scheduleDraft.missedPickupGraceMinutes}
+                  onChange={(e) =>
+                    setScheduleDraft((p) => (p ? { ...p, missedPickupGraceMinutes: Number(e.target.value) } : p))
+                  }
+                  className="w-full rounded-lg border border-stone-300 px-2 py-1.5"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[11px] text-stone-500">Survey Delay (m)</span>
+                <input
+                  type="number"
+                  min={5}
+                  max={1440}
+                  value={scheduleDraft.surveyDelayMinutes}
+                  onChange={(e) =>
+                    setScheduleDraft((p) => (p ? { ...p, surveyDelayMinutes: Number(e.target.value) } : p))
+                  }
+                  className="w-full rounded-lg border border-stone-300 px-2 py-1.5"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[11px] text-stone-500">Max Retries</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={5}
+                  value={scheduleDraft.maxRetries}
+                  onChange={(e) =>
+                    setScheduleDraft((p) => (p ? { ...p, maxRetries: Number(e.target.value) } : p))
+                  }
+                  className="w-full rounded-lg border border-stone-300 px-2 py-1.5"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[11px] text-stone-500">Poll Interval (s)</span>
+                <input
+                  type="number"
+                  min={15}
+                  max={3600}
+                  value={scheduleDraft.pollIntervalSeconds}
+                  onChange={(e) =>
+                    setScheduleDraft((p) => (p ? { ...p, pollIntervalSeconds: Number(e.target.value) } : p))
+                  }
+                  className="w-full rounded-lg border border-stone-300 px-2 py-1.5"
+                />
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-stone-500">
+                {status?.scheduler?.lastRunAt
+                  ? `Last scheduler check: ${new Date(status.scheduler.lastRunAt).toLocaleString()}`
+                  : 'Scheduler runs automatically on the server at the configured interval.'}
+              </p>
+              <button
+                type="submit"
+                disabled={savingSchedule}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B4332] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#143326] disabled:opacity-60"
+              >
+                {savingSchedule && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Save Timeline Rules
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
       {/* Admin Test Call & Customer Call Trigger */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="rounded-xl border border-stone-200 bg-white p-5">
@@ -411,13 +712,33 @@ export const AdminVoiceCallingSection: React.FC<AdminVoiceCallingSectionProps> =
                 <option value="en">English</option>
               </select>
             </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="space-y-1 text-xs">
+                <span className="block text-[11px] text-stone-500">Optional: Schedule For</span>
+                <input
+                  type="datetime-local"
+                  value={triggerScheduledFor}
+                  onChange={(e) => setTriggerScheduledFor(e.target.value)}
+                  className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </label>
+              <label className="flex items-end gap-2 pb-1.5 text-[11px] text-stone-700">
+                <input
+                  type="checkbox"
+                  checked={queueNextWindow}
+                  onChange={(e) => setQueueNextWindow(e.target.checked)}
+                  className="h-4 w-4 accent-[#D97706]"
+                />
+                Queue for next IST window if outside calling hours
+              </label>
+            </div>
             <button
               type="submit"
               disabled={triggering || !triggerBookingId}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97706] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#B45309] disabled:opacity-60"
             >
               {triggering && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Dispatch Outbound Call
+              {triggerScheduledFor ? 'Schedule Outbound Call' : 'Dispatch Outbound Call'}
             </button>
           </form>
         </section>
@@ -441,6 +762,7 @@ export const AdminVoiceCallingSection: React.FC<AdminVoiceCallingSectionProps> =
               <option value="queued">Queued</option>
               <option value="missed">Missed</option>
               <option value="failed">Failed</option>
+              <option value="cancelled">Cancelled</option>
               <option value="opted-out">Opted out</option>
               <option value="blocked-unconfigured">Provider not configured</option>
             </select>
@@ -524,6 +846,20 @@ export const AdminVoiceCallingSection: React.FC<AdminVoiceCallingSectionProps> =
                           {new Date(call.createdAt).toLocaleString()}
                         </span>
                       </p>
+                      {call.scheduledFor && (
+                        <p className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#1B4332]">
+                          <CalendarClock className="h-3.5 w-3.5" />
+                          <span>Scheduled: {new Date(call.scheduledFor).toLocaleString()}</span>
+                          {call.autoScheduled && (
+                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#1B4332]">
+                              Auto-scheduled
+                            </span>
+                          )}
+                          {call.scheduleReason && (
+                            <span className="font-normal text-stone-500">· {call.scheduleReason}</span>
+                          )}
+                        </p>
+                      )}
                       {call.statusDetail && (
                         <p className="text-[11px] text-stone-600">{call.statusDetail}</p>
                       )}
@@ -546,6 +882,34 @@ export const AdminVoiceCallingSection: React.FC<AdminVoiceCallingSectionProps> =
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {(call.status === 'queued' || call.status === 'blocked-unconfigured') && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRescheduleId(rescheduleId === call.id ? null : call.id);
+                              setRescheduleValue('');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
+                          >
+                            <CalendarClock className="h-3 w-3 text-[#D97706]" />
+                            Reschedule
+                          </button>
+                          <button
+                            type="button"
+                            disabled={cancellingId === call.id}
+                            onClick={() => void handleCancelCall(call.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-medium text-red-700 hover:bg-red-100 disabled:opacity-60"
+                          >
+                            {cancellingId === call.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <XCircle className="h-3 w-3" />
+                            )}
+                            Cancel
+                          </button>
+                        </>
+                      )}
                       {call.transcript.length > 0 && (
                         <button
                           type="button"
@@ -571,6 +935,33 @@ export const AdminVoiceCallingSection: React.FC<AdminVoiceCallingSectionProps> =
                       </button>
                     </div>
                   </div>
+
+                  {rescheduleId === call.id && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-xs">
+                      <span className="font-medium text-amber-950">New call time:</span>
+                      <input
+                        type="datetime-local"
+                        value={rescheduleValue}
+                        onChange={(e) => setRescheduleValue(e.target.value)}
+                        className="rounded border border-amber-300 bg-white px-2 py-1 text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={!rescheduleValue}
+                        onClick={() => void handleRescheduleCall(call.id)}
+                        className="rounded bg-[#1B4332] px-2.5 py-1 font-medium text-white disabled:opacity-50"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRescheduleId(null)}
+                        className="rounded border border-stone-300 bg-white px-2.5 py-1 text-stone-700"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  )}
 
                   {(call.aiSummaryEnglish || call.aiSummary) && (
                     <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950 space-y-1.5">

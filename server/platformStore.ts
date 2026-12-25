@@ -21,6 +21,7 @@ import type {
   WasteBookingStatus,
   WasteRecognitionCategory,
   WasteScanRecord,
+  VoiceCallingScheduleConfig,
   VoiceCallRecord,
   VoiceCallStats,
   VoiceCallStatus,
@@ -73,6 +74,7 @@ export interface PlatformDatabase {
   chatHistories: Record<string, EcoNovaChatMessage[]>;
   voiceCalls: VoiceCallRecord[];
   voiceConsentPrefs: Record<string, VoiceConsentPreferences>;
+  voiceScheduleConfig: VoiceCallingScheduleConfig;
   // AI Intelligence Center
   solvedQuestions: SolvedQuestionRecord[];
   generatedQuestions: GeneratedQuestionItem[];
@@ -118,6 +120,46 @@ export const DEFAULT_REWARD_RULES: RewardRules = {
   ],
 };
 
+export function createDefaultVoiceScheduleConfig(): VoiceCallingScheduleConfig {
+  const envStart = process.env.VOICE_QUIET_HOURS_START?.trim();
+  const envEnd = process.env.VOICE_QUIET_HOURS_END?.trim();
+  const validHhMm = (v?: string) => Boolean(v && /^([01]\d|2[0-3]):([0-5]\d)$/.test(v));
+  return {
+    enabled: true,
+    allowedWindowStartIst: validHhMm(envStart) ? envStart! : '09:00',
+    allowedWindowEndIst: validHhMm(envEnd) ? envEnd! : '21:00',
+    reminderLeadMinutes: 60,
+    missedPickupGraceMinutes: 30,
+    surveyDelayMinutes: 30,
+    rescheduleFollowupDelayMinutes: 5,
+    pollIntervalSeconds: 60,
+    maxRetries: 2,
+    retryDelayMinutes: 15,
+  };
+}
+
+function mergeVoiceScheduleConfig(raw: unknown): VoiceCallingScheduleConfig {
+  const defaults = createDefaultVoiceScheduleConfig();
+  if (!raw || typeof raw !== 'object') return defaults;
+  const r = raw as Partial<VoiceCallingScheduleConfig>;
+  const validHhMm = (v?: string) => Boolean(v && /^([01]\d|2[0-3]):([0-5]\d)$/.test(v));
+  const numIn = (v: unknown, min: number, max: number, fb: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : fb;
+  return {
+    enabled: typeof r.enabled === 'boolean' ? r.enabled : defaults.enabled,
+    allowedWindowStartIst: validHhMm(r.allowedWindowStartIst) ? r.allowedWindowStartIst! : defaults.allowedWindowStartIst,
+    allowedWindowEndIst: validHhMm(r.allowedWindowEndIst) ? r.allowedWindowEndIst! : defaults.allowedWindowEndIst,
+    reminderLeadMinutes: numIn(r.reminderLeadMinutes, 10, 1440, defaults.reminderLeadMinutes),
+    missedPickupGraceMinutes: numIn(r.missedPickupGraceMinutes, 10, 720, defaults.missedPickupGraceMinutes),
+    surveyDelayMinutes: numIn(r.surveyDelayMinutes, 5, 1440, defaults.surveyDelayMinutes),
+    rescheduleFollowupDelayMinutes: numIn(r.rescheduleFollowupDelayMinutes, 0, 240, defaults.rescheduleFollowupDelayMinutes),
+    pollIntervalSeconds: numIn(r.pollIntervalSeconds, 15, 3600, defaults.pollIntervalSeconds),
+    maxRetries: numIn(r.maxRetries, 0, 5, defaults.maxRetries),
+    retryDelayMinutes: numIn(r.retryDelayMinutes, 5, 240, defaults.retryDelayMinutes),
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : undefined,
+  };
+}
+
 function createEmptyPlatformDb(): PlatformDatabase {
   return {
     wasteScans: [],
@@ -155,6 +197,7 @@ function createEmptyPlatformDb(): PlatformDatabase {
     chatHistories: {},
     voiceCalls: [],
     voiceConsentPrefs: {},
+    voiceScheduleConfig: createDefaultVoiceScheduleConfig(),
     solvedQuestions: [],
     generatedQuestions: [],
     mockTests: [],
@@ -318,6 +361,7 @@ export class PlatformStore {
             parsed.voiceConsentPrefs && typeof parsed.voiceConsentPrefs === 'object'
               ? parsed.voiceConsentPrefs
               : {},
+          voiceScheduleConfig: mergeVoiceScheduleConfig(parsed.voiceScheduleConfig),
           solvedQuestions: Array.isArray(parsed.solvedQuestions) ? parsed.solvedQuestions : [],
           generatedQuestions: Array.isArray(parsed.generatedQuestions) ? parsed.generatedQuestions : [],
           mockTests: Array.isArray(parsed.mockTests) ? parsed.mockTests : [],
@@ -1669,6 +1713,105 @@ export class PlatformStore {
     return `VC-2026-${num}-${suffix}`;
   }
 
+  getVoiceScheduleConfig(): VoiceCallingScheduleConfig {
+    if (!this.db.voiceScheduleConfig) {
+      this.db.voiceScheduleConfig = createDefaultVoiceScheduleConfig();
+    }
+    return { ...this.db.voiceScheduleConfig };
+  }
+
+  updateVoiceScheduleConfig(
+    patch: Partial<Omit<VoiceCallingScheduleConfig, 'updatedAt'>>
+  ): VoiceCallingScheduleConfig {
+    const current = this.getVoiceScheduleConfig();
+    const validHhMm = (v: string) => /^([01]\d|2[0-3]):([0-5]\d)$/.test(v.trim());
+    const toMinutes = (v: string) => {
+      const [h, m] = v.trim().split(':').map(Number);
+      return h * 60 + m;
+    };
+
+    const nextStart =
+      typeof patch.allowedWindowStartIst === 'string'
+        ? patch.allowedWindowStartIst.trim()
+        : current.allowedWindowStartIst;
+    const nextEnd =
+      typeof patch.allowedWindowEndIst === 'string'
+        ? patch.allowedWindowEndIst.trim()
+        : current.allowedWindowEndIst;
+
+    if (!validHhMm(nextStart) || !validHhMm(nextEnd)) {
+      throw new ApiValidationError('Calling window start and end times must use HH:MM (24-hour IST) format.', 400);
+    }
+    if (toMinutes(nextStart) >= toMinutes(nextEnd)) {
+      throw new ApiValidationError('Calling window start time must be earlier than end time.', 400);
+    }
+
+    const checkRange = (
+      val: unknown,
+      fallback: number,
+      min: number,
+      max: number,
+      label: string
+    ): number => {
+      if (val === undefined) return fallback;
+      const n = Number(val);
+      if (!Number.isFinite(n) || n < min || n > max) {
+        throw new ApiValidationError(`${label} must be between ${min} and ${max}.`, 400);
+      }
+      return Math.round(n);
+    };
+
+    const next: VoiceCallingScheduleConfig = {
+      enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
+      allowedWindowStartIst: nextStart,
+      allowedWindowEndIst: nextEnd,
+      reminderLeadMinutes: checkRange(patch.reminderLeadMinutes, current.reminderLeadMinutes, 10, 1440, 'Reminder lead minutes'),
+      missedPickupGraceMinutes: checkRange(patch.missedPickupGraceMinutes, current.missedPickupGraceMinutes, 10, 720, 'Missed pickup grace minutes'),
+      surveyDelayMinutes: checkRange(patch.surveyDelayMinutes, current.surveyDelayMinutes, 5, 1440, 'Survey delay minutes'),
+      rescheduleFollowupDelayMinutes: checkRange(patch.rescheduleFollowupDelayMinutes, current.rescheduleFollowupDelayMinutes, 0, 240, 'Reschedule follow-up delay minutes'),
+      pollIntervalSeconds: checkRange(patch.pollIntervalSeconds, current.pollIntervalSeconds, 15, 3600, 'Poll interval seconds'),
+      maxRetries: checkRange(patch.maxRetries, current.maxRetries, 0, 5, 'Max retries'),
+      retryDelayMinutes: checkRange(patch.retryDelayMinutes, current.retryDelayMinutes, 5, 240, 'Retry delay minutes'),
+      updatedAt: new Date().toISOString(),
+    };
+
+    this.db.voiceScheduleConfig = next;
+    this.save();
+    return { ...next };
+  }
+
+  hasActiveOrCompletedCallForBooking(bookingId: string, callType: VoiceCallType): boolean {
+    return this.db.voiceCalls.some(
+      (c) =>
+        c.bookingId === bookingId &&
+        c.callType === callType &&
+        c.status !== 'cancelled' &&
+        c.status !== 'failed'
+    );
+  }
+
+  cancelScheduledVoiceCallsForBooking(
+    bookingId: string,
+    reason: string,
+    callTypes?: VoiceCallType[]
+  ): number {
+    const now = new Date().toISOString();
+    let cancelled = 0;
+    for (const c of this.db.voiceCalls) {
+      if (c.bookingId !== bookingId) continue;
+      if (callTypes && !callTypes.includes(c.callType)) continue;
+      if (c.status === 'queued' || c.status === 'blocked-unconfigured') {
+        c.status = 'cancelled';
+        c.statusDetail = reason.slice(0, 280);
+        c.cancelledAt = now;
+        c.updatedAt = now;
+        cancelled += 1;
+      }
+    }
+    if (cancelled > 0) this.save();
+    return cancelled;
+  }
+
   createVoiceCall(input: {
     userId: string;
     customerName: string;
@@ -1681,6 +1824,9 @@ export class PlatformStore {
     statusDetail?: string;
     providerCallSid?: string;
     scheduledFor?: string;
+    autoScheduled?: boolean;
+    scheduleReason?: string;
+    retryCount?: number;
     recordingAllowed: boolean;
     disclosurePlayed: boolean;
     dltEntityIdConfigured: boolean;
@@ -1703,6 +1849,9 @@ export class PlatformStore {
       status: input.status,
       statusDetail: input.statusDetail,
       scheduledFor: input.scheduledFor,
+      autoScheduled: input.autoScheduled,
+      scheduleReason: input.scheduleReason,
+      retryCount: input.retryCount ?? 0,
       startedAt: input.status === 'ringing' || input.status === 'in-progress' ? now : undefined,
       durationSec: 0,
       originalCustomerResponses: [],
@@ -1739,6 +1888,10 @@ export class PlatformStore {
         | 'language'
         | 'status'
         | 'statusDetail'
+        | 'scheduledFor'
+        | 'scheduleReason'
+        | 'retryCount'
+        | 'cancelledAt'
         | 'startedAt'
         | 'endedAt'
         | 'durationSec'
@@ -1770,6 +1923,12 @@ export class PlatformStore {
     }
     if (patch.status !== undefined) call.status = patch.status;
     if (patch.statusDetail !== undefined) call.statusDetail = patch.statusDetail.slice(0, 280);
+    if (patch.scheduledFor !== undefined) call.scheduledFor = patch.scheduledFor;
+    if (patch.scheduleReason !== undefined) call.scheduleReason = patch.scheduleReason.slice(0, 200);
+    if (patch.retryCount !== undefined && Number.isFinite(patch.retryCount)) {
+      call.retryCount = Math.max(0, Math.round(patch.retryCount));
+    }
+    if (patch.cancelledAt !== undefined) call.cancelledAt = patch.cancelledAt;
     if (patch.startedAt !== undefined) call.startedAt = patch.startedAt;
     if (patch.endedAt !== undefined) call.endedAt = patch.endedAt;
     if (patch.durationSec !== undefined && Number.isFinite(patch.durationSec)) {

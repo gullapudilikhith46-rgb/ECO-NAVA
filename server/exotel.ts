@@ -16,24 +16,145 @@ export interface ExotelConfig {
   quietEnd: string;
 }
 
+const EXOTEL_HOSTNAME_PATTERN =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+exotel\.(com|in)$/i;
+
+const PLACEHOLDER_VALUE_PATTERN = /^(MY_|YOUR_|<|REPLACE_)/i;
+
+function cleanEnvValue(raw?: string): string {
+  if (!raw) return '';
+  return raw.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+}
+
+/**
+ * Normalizes EXOTEL_SUBDOMAIN into a bare lowercase hostname without protocol,
+ * credentials, port, path, query, fragment, quotes, trailing slashes, or whitespace.
+ */
+export function normalizeExotelSubdomain(raw?: string): string {
+  const fallback = 'api.exotel.com';
+  const strippedQuotes = cleanEnvValue(raw);
+  if (!strippedQuotes) return fallback;
+
+  let cleaned = strippedQuotes.replace(/^https?:\/\//i, '');
+  cleaned = cleaned.split(/[/?#]/, 1)[0] ?? '';
+  const atIdx = cleaned.lastIndexOf('@');
+  if (atIdx !== -1) {
+    cleaned = cleaned.slice(atIdx + 1);
+  }
+  cleaned = cleaned.replace(/:\d+$/, '').replace(/\.+$/, '').trim().toLowerCase();
+
+  return cleaned || fallback;
+}
+
+export function isValidExotelSubdomain(hostname: string): boolean {
+  return EXOTEL_HOSTNAME_PATTERN.test(hostname);
+}
+
 export function getExotelConfig(): ExotelConfig {
   return {
-    apiKey: process.env.EXOTEL_API_KEY?.trim() ?? '',
-    apiToken: process.env.EXOTEL_API_TOKEN?.trim() ?? '',
-    subdomain: (process.env.EXOTEL_SUBDOMAIN?.trim() || 'api.exotel.com').replace(/^https?:\/\//, ''),
-    sid: process.env.EXOTEL_SID?.trim() ?? '',
-    callerId: process.env.EXOTEL_CALLER_ID?.trim() ?? '',
-    appUrl: process.env.EXOTEL_APP_URL?.trim() ?? '',
-    webhookSecret: process.env.EXOTEL_WEBHOOK_SECRET?.trim() ?? '',
-    dltEntityId: process.env.EXOTEL_DLT_ENTITY_ID?.trim() ?? '',
+    apiKey: cleanEnvValue(process.env.EXOTEL_API_KEY),
+    apiToken: cleanEnvValue(process.env.EXOTEL_API_TOKEN),
+    subdomain: normalizeExotelSubdomain(process.env.EXOTEL_SUBDOMAIN),
+    sid: cleanEnvValue(process.env.EXOTEL_SID),
+    callerId: cleanEnvValue(process.env.EXOTEL_CALLER_ID),
+    appUrl: cleanEnvValue(process.env.EXOTEL_APP_URL),
+    webhookSecret: cleanEnvValue(process.env.EXOTEL_WEBHOOK_SECRET),
+    dltEntityId: cleanEnvValue(process.env.EXOTEL_DLT_ENTITY_ID),
     allowRecording: String(process.env.EXOTEL_ALLOW_RECORDING ?? 'false').toLowerCase() === 'true',
-    quietStart: process.env.VOICE_QUIET_HOURS_START?.trim() || '09:00',
-    quietEnd: process.env.VOICE_QUIET_HOURS_END?.trim() || '21:00',
+    quietStart: cleanEnvValue(process.env.VOICE_QUIET_HOURS_START) || '09:00',
+    quietEnd: cleanEnvValue(process.env.VOICE_QUIET_HOURS_END) || '21:00',
+  };
+}
+
+export interface ExotelConfigValidationResult {
+  valid: boolean;
+  missing: string[];
+  issues: string[];
+  subdomain: string;
+}
+
+/**
+ * Validates required Exotel environment variables without exposing any secret values.
+ */
+export function validateExotelConfig(
+  cfg: ExotelConfig = getExotelConfig()
+): ExotelConfigValidationResult {
+  const missing: string[] = [];
+  const issues: string[] = [];
+
+  if (!cfg.sid) missing.push('EXOTEL_SID');
+  else if (/\s/.test(cfg.sid) || PLACEHOLDER_VALUE_PATTERN.test(cfg.sid)) {
+    issues.push('EXOTEL_SID contains whitespace or an unresolved placeholder value.');
+  }
+
+  if (!cfg.apiKey) missing.push('EXOTEL_API_KEY');
+  else if (/\s/.test(cfg.apiKey) || PLACEHOLDER_VALUE_PATTERN.test(cfg.apiKey)) {
+    issues.push('EXOTEL_API_KEY contains whitespace or an unresolved placeholder value.');
+  }
+
+  if (!cfg.apiToken) missing.push('EXOTEL_API_TOKEN');
+  else if (/\s/.test(cfg.apiToken) || PLACEHOLDER_VALUE_PATTERN.test(cfg.apiToken)) {
+    issues.push('EXOTEL_API_TOKEN contains whitespace or an unresolved placeholder value.');
+  }
+
+  if (!cfg.callerId) missing.push('EXOTEL_CALLER_ID');
+  else if (!/^\+?\d{6,15}$/.test(cfg.callerId.replace(/[\s\-()]/g, ''))) {
+    issues.push('EXOTEL_CALLER_ID must be a valid ExoPhone/virtual number containing digits (and optional leading +).');
+  }
+
+  if (!isValidExotelSubdomain(cfg.subdomain)) {
+    issues.push(
+      'EXOTEL_SUBDOMAIN must be a valid Exotel API hostname (e.g., api.in.exotel.com for India or api.exotel.com for Singapore/global) without https:// or trailing slashes.'
+    );
+  }
+
+  return {
+    valid: missing.length === 0 && issues.length === 0,
+    missing,
+    issues,
+    subdomain: cfg.subdomain,
   };
 }
 
 export function isExotelConfigured(cfg: ExotelConfig = getExotelConfig()): boolean {
-  return Boolean(cfg.apiKey && cfg.apiToken && cfg.sid && cfg.callerId && cfg.subdomain);
+  return validateExotelConfig(cfg).valid;
+}
+
+/**
+ * Logs non-secret Exotel configuration status at server startup.
+ */
+export function logExotelConfigStatus(): void {
+  const rawSubdomainSet = Boolean(process.env.EXOTEL_SUBDOMAIN?.trim());
+  const cfg = getExotelConfig();
+  const validation = validateExotelConfig(cfg);
+  const anyCredSet = Boolean(
+    cfg.apiKey || cfg.apiToken || cfg.sid || cfg.callerId || rawSubdomainSet
+  );
+
+  if (!anyCredSet) {
+    console.info(
+      '[Exotel] Outbound PSTN calling disabled (no EXOTEL_* credentials set). Set EXOTEL_SID, EXOTEL_API_KEY, EXOTEL_API_TOKEN, EXOTEL_SUBDOMAIN (api.in.exotel.com or api.exotel.com), and EXOTEL_CALLER_ID to enable real calls.'
+    );
+    return;
+  }
+
+  if (!validation.valid) {
+    const parts: string[] = [];
+    if (validation.missing.length > 0) {
+      parts.push(`missing: ${validation.missing.join(', ')}`);
+    }
+    if (validation.issues.length > 0) {
+      parts.push(`issues: ${validation.issues.join(' ')}`);
+    }
+    console.warn(`[Exotel] Invalid or incomplete configuration (${parts.join(' | ')}).`);
+    return;
+  }
+
+  console.info(
+    `[Exotel] Outbound PSTN calling configured (host: ${cfg.subdomain}, webhook secret: ${
+      cfg.webhookSecret ? 'set' : 'missing'
+    }).`
+  );
 }
 
 export const SUPPORTED_VOICE_LANGUAGES: {
@@ -187,8 +308,13 @@ export function normalizeAndValidatePhone(raw: string): { e164: string; masked: 
   return { e164: `+${digits}`, masked, last4 };
 }
 
-function parseHhMm(value: string, fallbackMin: number): number {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+export function isValidHhMm(value: string): boolean {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(value ?? '').trim());
+  return Boolean(match);
+}
+
+export function parseHhMm(value: string, fallbackMin: number): number {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? '').trim());
   if (!match) return fallbackMin;
   const h = Number(match[1]);
   const m = Number(match[2]);
@@ -196,23 +322,133 @@ function parseHhMm(value: string, fallbackMin: number): number {
   return h * 60 + m;
 }
 
-/**
- * Checks if current time in Asia/Kolkata (IST) falls within the permitted outbound calling window.
- */
-export function isWithinAllowedCallingWindowIst(cfg: ExotelConfig = getExotelConfig()): boolean {
+export interface IstClockParts {
+  dateStr: string;
+  hour: number;
+  minute: number;
+  minutesSinceMidnight: number;
+  label: string;
+}
+
+export function getIstClockParts(date: Date = new Date()): IstClockParts {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-  }).formatToParts(new Date());
-  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '12');
-  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
-  const currentMin = hour * 60 + minute;
+  }).formatToParts(date);
+  const get = (type: string, fallback: string) => parts.find((p) => p.type === type)?.value ?? fallback;
+  const year = get('year', '2026');
+  const month = get('month', '01');
+  const day = get('day', '01');
+  const rawHour = Number(get('hour', '12'));
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(get('minute', '0'));
+  const hh = String(hour).padStart(2, '0');
+  const mm = String(minute).padStart(2, '0');
+  return {
+    dateStr: `${year}-${month}-${day}`,
+    hour,
+    minute,
+    minutesSinceMidnight: hour * 60 + minute,
+    label: `${year}-${month}-${day} ${hh}:${mm} IST`,
+  };
+}
 
-  const startMin = parseHhMm(cfg.quietStart, 9 * 60);
-  const endMin = parseHhMm(cfg.quietEnd, 21 * 60);
-  return currentMin >= startMin && currentMin <= endMin;
+/** Converts an IST calendar date (YYYY-MM-DD) and HH:MM clock time into a UTC Date (IST is fixed UTC+05:30). */
+export function istDateTimeToUtcDate(dateStr: string, hhMm: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhMm.trim());
+  if (!m) return null;
+  const hh = String(Number(m[1])).padStart(2, '0');
+  const mm = m[2];
+  const parsed = new Date(`${dateStr}T${hh}:${mm}:00+05:30`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/** Adds whole calendar days to a YYYY-MM-DD date string safely in UTC. */
+export function addCalendarDays(dateStr: string, days: number): string {
+  const base = new Date(`${dateStr}T00:00:00Z`);
+  base.setUTCDate(base.getUTCDate() + days);
+  return base.toISOString().slice(0, 10);
+}
+
+/** Parses a booking slot like "08:00 - 10:00" on pickupDate (YYYY-MM-DD) into IST-anchored UTC start/end Dates. */
+export function parseSlotWindowIst(
+  pickupDate: string,
+  timeSlot: string
+): { startUtc: Date; endUtc: Date } | null {
+  const match = /^(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})$/.exec(String(timeSlot ?? '').trim());
+  if (!match) return null;
+  const startUtc = istDateTimeToUtcDate(pickupDate, match[1]);
+  const endUtc = istDateTimeToUtcDate(pickupDate, match[2]);
+  if (!startUtc || !endUtc) return null;
+  if (endUtc.getTime() <= startUtc.getTime()) {
+    endUtc.setUTCDate(endUtc.getUTCDate() + 1);
+  }
+  return { startUtc, endUtc };
+}
+
+export function isDateWithinCallingWindowIst(
+  date: Date,
+  startHhMm: string,
+  endHhMm: string
+): boolean {
+  const clock = getIstClockParts(date);
+  const startMin = parseHhMm(startHhMm, 9 * 60);
+  const endMin = parseHhMm(endHhMm, 21 * 60);
+  return clock.minutesSinceMidnight >= startMin && clock.minutesSinceMidnight <= endMin;
+}
+
+/**
+ * Clamps a target UTC Date to the permitted Asia/Kolkata (IST) calling window.
+ * If before window start on that IST day, moves to window start same day.
+ * If after window end on that IST day, moves to window start on the next IST day.
+ */
+export function clampToAllowedCallingWindowIst(
+  target: Date,
+  startHhMm: string,
+  endHhMm: string
+): { scheduledAt: Date; adjusted: boolean } {
+  const clock = getIstClockParts(target);
+  const startMin = parseHhMm(startHhMm, 9 * 60);
+  const endMin = parseHhMm(endHhMm, 21 * 60);
+  const normalizedStart = `${String(Math.floor(startMin / 60)).padStart(2, '0')}:${String(startMin % 60).padStart(2, '0')}`;
+
+  if (clock.minutesSinceMidnight >= startMin && clock.minutesSinceMidnight <= endMin) {
+    return { scheduledAt: new Date(target.getTime()), adjusted: false };
+  }
+  if (clock.minutesSinceMidnight < startMin) {
+    const moved = istDateTimeToUtcDate(clock.dateStr, normalizedStart);
+    return { scheduledAt: moved ?? new Date(target.getTime()), adjusted: true };
+  }
+  const nextDay = addCalendarDays(clock.dateStr, 1);
+  const moved = istDateTimeToUtcDate(nextDay, normalizedStart);
+  return { scheduledAt: moved ?? new Date(target.getTime()), adjusted: true };
+}
+
+export function computeNextAllowedWindowStartUtc(
+  now: Date,
+  startHhMm: string,
+  endHhMm: string
+): Date {
+  return clampToAllowedCallingWindowIst(now, startHhMm, endHhMm).scheduledAt;
+}
+
+/**
+ * Checks if current (or provided) time in Asia/Kolkata (IST) falls within the permitted outbound calling window.
+ */
+export function isWithinAllowedCallingWindowIst(
+  cfg: ExotelConfig = getExotelConfig(),
+  date: Date = new Date(),
+  windowOverride?: { start: string; end: string }
+): boolean {
+  const start = windowOverride?.start || cfg.quietStart;
+  const end = windowOverride?.end || cfg.quietEnd;
+  return isDateWithinCallingWindowIst(date, start, end);
 }
 
 /**
@@ -350,18 +586,31 @@ export async function initiateExotelCall(params: {
   customField?: string;
 }): Promise<{ providerCallSid: string; providerStatus: string }> {
   const cfg = getExotelConfig();
-  if (!isExotelConfigured(cfg)) {
-    throw new ApiValidationError(
-      'Exotel voice calling credentials are not configured on the server. Set EXOTEL_API_KEY, EXOTEL_API_TOKEN, EXOTEL_SID, and EXOTEL_CALLER_ID in server environment variables to place real calls.',
-      503
-    );
-  }
+  const validation = validateExotelConfig(cfg);
 
   // Strictly restrict outbound endpoint to validated Exotel hostnames (no arbitrary SSRF host)
-  if (!/^[a-z0-9.-]*exotel\.(com|in)$/i.test(cfg.subdomain)) {
+  if (!isValidExotelSubdomain(cfg.subdomain)) {
+    const safeHost = cfg.subdomain.slice(0, 80).replace(/[^\w.-]/g, '?');
+    console.error(
+      `[Exotel] Outbound call blocked — invalid EXOTEL_SUBDOMAIN "${safeHost}". Use api.in.exotel.com (India) or api.exotel.com (Singapore/global) without https:// or trailing slashes.`
+    );
     throw new ApiValidationError(
       'EXOTEL_SUBDOMAIN must be a valid Exotel API hostname (e.g., api.exotel.com or api.in.exotel.com).',
       500
+    );
+  }
+
+  if (!validation.valid) {
+    const detail = [
+      validation.missing.length > 0 ? `Missing: ${validation.missing.join(', ')}.` : '',
+      ...validation.issues,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    console.error(`[Exotel] Outbound call blocked — configuration error: ${detail}`);
+    throw new ApiValidationError(
+      `Exotel voice calling credentials are not configured properly on the server. ${detail} Set EXOTEL_API_KEY, EXOTEL_API_TOKEN, EXOTEL_SID, EXOTEL_SUBDOMAIN, and EXOTEL_CALLER_ID in server environment variables to place real calls.`,
+      503
     );
   }
 

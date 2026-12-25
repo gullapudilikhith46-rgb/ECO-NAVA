@@ -15,7 +15,8 @@ export type NavTab =
   | 'complaints'
   | 'intelligence-center'
   | 'next-gen-hub'
-  | 'ngo-portal';
+  | 'ngo-portal'
+  | 'v42-hub';
 
 export type UserRole = 'donor' | 'receiver' | 'biogas-operator' | 'admin';
 
@@ -680,8 +681,46 @@ export type VoiceCallStatus =
   | 'completed'
   | 'missed'
   | 'failed'
+  | 'cancelled'
   | 'opted-out'
   | 'blocked-unconfigured';
+
+export interface VoiceCallingScheduleConfig {
+  enabled: boolean;
+  allowedWindowStartIst: string;
+  allowedWindowEndIst: string;
+  reminderLeadMinutes: number;
+  missedPickupGraceMinutes: number;
+  surveyDelayMinutes: number;
+  rescheduleFollowupDelayMinutes: number;
+  pollIntervalSeconds: number;
+  maxRetries: number;
+  retryDelayMinutes: number;
+  updatedAt?: string;
+}
+
+export interface VoiceSchedulerRunSummary {
+  dispatched: number;
+  deferred: number;
+  remindersScheduled: number;
+  missedScheduled: number;
+  cancelledStale: number;
+  skippedUnconfigured: number;
+  skippedOptedOut: number;
+  retried: number;
+  failed: number;
+}
+
+export interface VoiceSchedulerStatus {
+  running: boolean;
+  currentlyWithinAllowedWindow: boolean;
+  currentIstTime: string;
+  nextAllowedWindowStartIso: string;
+  pendingDueCount: number;
+  scheduledFutureCount: number;
+  lastRunAt?: string;
+  lastRunSummary?: VoiceSchedulerRunSummary;
+}
 
 export type VoiceCustomerIntent =
   | 'confirm'
@@ -738,6 +777,10 @@ export interface VoiceCallRecord {
   status: VoiceCallStatus;
   statusDetail?: string;
   scheduledFor?: string;
+  autoScheduled?: boolean;
+  scheduleReason?: string;
+  retryCount?: number;
+  cancelledAt?: string;
   startedAt?: string;
   endedAt?: string;
   durationSec: number;
@@ -783,6 +826,8 @@ export interface VoiceProviderStatus {
   allowedCallingWindowIst: string;
   supportedLanguages: { code: VoiceLanguage; label: string; nativeLabel: string }[];
   complianceNotice: string;
+  scheduleConfig?: VoiceCallingScheduleConfig;
+  scheduler?: VoiceSchedulerStatus;
 }
 
 // =========================================================================

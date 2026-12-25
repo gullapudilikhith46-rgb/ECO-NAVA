@@ -44,6 +44,7 @@ import type {
   WastePickupRequest,
   WasteRecognitionCategory,
   WasteScanRecord,
+  VoiceCallingScheduleConfig,
   VoiceCallRecord,
   VoiceCallStats,
   VoiceCallType,
@@ -51,6 +52,8 @@ import type {
   VoiceCustomerIntent,
   VoiceLanguage,
   VoiceProviderStatus,
+  VoiceSchedulerRunSummary,
+  VoiceSchedulerStatus,
   CommunityCampaign,
   CorporateAccount,
   CustomerSubscription,
@@ -1054,6 +1057,51 @@ export const econovaApi = {
     status(): Promise<VoiceProviderStatus> {
       return requestJson('/api/voice/status');
     },
+    getSchedule(): Promise<{
+      scheduleConfig: Partial<VoiceCallingScheduleConfig> & {
+        enabled: boolean;
+        allowedWindowStartIst: string;
+        allowedWindowEndIst: string;
+        reminderLeadMinutes: number;
+        missedPickupGraceMinutes: number;
+        surveyDelayMinutes: number;
+      };
+      scheduler: Partial<VoiceSchedulerStatus> & {
+        currentlyWithinAllowedWindow: boolean;
+        currentIstTime: string;
+        nextAllowedWindowStartIso: string;
+      };
+    }> {
+      return requestJson('/api/voice/schedule');
+    },
+    updateSchedule(
+      patch: Partial<Omit<VoiceCallingScheduleConfig, 'updatedAt'>>
+    ): Promise<{ scheduleConfig: VoiceCallingScheduleConfig; scheduler: VoiceSchedulerStatus }> {
+      return requestJson('/api/voice/schedule', {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+    },
+    runScheduler(): Promise<{ summary: VoiceSchedulerRunSummary; scheduler: VoiceSchedulerStatus }> {
+      return requestJson('/api/voice/scheduler/run', {
+        method: 'POST',
+      });
+    },
+    rescheduleCall(
+      callId: string,
+      scheduledFor: string
+    ): Promise<{ call: VoiceCallRecord; adjustedForCallingWindow: boolean }> {
+      return requestJson(`/api/voice/calls/${encodeURIComponent(callId)}/schedule`, {
+        method: 'PATCH',
+        body: JSON.stringify({ scheduledFor }),
+      });
+    },
+    cancelCall(callId: string, reason?: string): Promise<{ call: VoiceCallRecord }> {
+      return requestJson(`/api/voice/calls/${encodeURIComponent(callId)}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+    },
     getConsent(): Promise<{ preferences: VoiceConsentPreferences }> {
       return requestJson('/api/voice/consent');
     },
@@ -1084,7 +1132,9 @@ export const econovaApi = {
       customerName?: string;
       callType: Exclude<VoiceCallType, 'admin-test'>;
       language?: VoiceLanguage;
-    }): Promise<{ call: VoiceCallRecord }> {
+      scheduledFor?: string;
+      queueForNextWindow?: boolean;
+    }): Promise<{ call: VoiceCallRecord; scheduled?: boolean; adjustedForCallingWindow?: boolean }> {
       return requestJson('/api/voice/calls/trigger', {
         method: 'POST',
         body: JSON.stringify(payload),

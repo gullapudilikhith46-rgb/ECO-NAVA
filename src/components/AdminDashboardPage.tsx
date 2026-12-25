@@ -9,6 +9,7 @@ import {
   ClipboardList,
   Download,
   Flag,
+  Headphones,
   Loader2,
   MapPin,
   Megaphone,
@@ -21,6 +22,7 @@ import {
   Users,
 } from 'lucide-react';
 import { AdminVoiceCallingSection } from './AdminVoiceCallingSection.tsx';
+import { AdminAiCallCenterV2 } from './AdminAiCallCenterV2.tsx';
 import { AdminNextGenSection } from './AdminNextGenSection.tsx';
 import { AdminNgoManagementSection } from './AdminNgoManagementSection.tsx';
 import {
@@ -55,6 +57,7 @@ type AdminTab =
   | 'complaints'
   | 'ecopoints'
   | 'voice-calls'
+  | 'voice-center-v2'
   | 'nextgen-admin'
   | 'ngos'
   | 'zones';
@@ -377,6 +380,7 @@ export const AdminDashboardPage: React.FC = () => {
     { id: 'complaints', label: 'Complaints', icon: MessageSquareWarning },
     { id: 'ecopoints', label: 'EcoPoints & Rules', icon: Award },
     { id: 'voice-calls', label: 'AI Voice Calls', icon: PhoneCall },
+    { id: 'voice-center-v2', label: 'AI Call Center (v2)', icon: Headphones },
     { id: 'nextgen-admin', label: 'AI Intel & Next-Gen', icon: Brain },
     { id: 'ngos', label: 'NGO Verification', icon: Building2 },
     { id: 'zones', label: 'Zones & Alerts', icon: MapPin },
@@ -1025,6 +1029,8 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           ) : activeTab === 'voice-calls' ? (
             <AdminVoiceCallingSection bookings={bookings} />
+          ) : activeTab === 'voice-center-v2' ? (
+            <AdminAiCallCenterV2 />
           ) : activeTab === 'nextgen-admin' ? (
             <AdminNextGenSection />
           ) : activeTab === 'ngos' ? (

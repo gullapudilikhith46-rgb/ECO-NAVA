@@ -14,8 +14,10 @@ import {
   Menu,
   MessageSquareWarning,
   Moon,
+  PhoneCall,
   ScanLine,
   Shield,
+  SlidersHorizontal,
   Sun,
   Truck,
   User,
@@ -35,6 +37,8 @@ interface NavbarProps {
   onChangeRole: (role: UserRole) => void;
   notificationSlot?: React.ReactNode;
   onOpenProfile?: () => void;
+  onOpenAccessibility?: () => void;
+  onOpenVoiceStudio?: () => void;
 }
 
 const NAV_ITEMS: { id: NavTab; labelKey: Parameters<ReturnType<typeof useLocale>['t']>[0] }[] = [
@@ -53,6 +57,7 @@ const PLATFORM_ITEMS: {
   icon: React.ComponentType<{ className?: string }>;
   roles?: UserRole[];
 }[] = [
+  { id: 'v42-hub', label: 'v4.2 Circular & Roles Hub', icon: Layers },
   { id: 'ngo-portal', label: 'NGO Receiver Portal', icon: Building2 },
   { id: 'waste-scanner', label: 'AI Waste Scanner', icon: ScanLine },
   { id: 'intelligence-center', label: 'AI Intelligence Center', icon: Brain },
@@ -72,9 +77,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   onChangeRole,
   notificationSlot,
   onOpenProfile,
+  onOpenAccessibility,
+  onOpenVoiceStudio,
 }) => {
   const { user, isAuthenticated, openAuthView, logout } = useAuth();
-  const { locale, toggleLocale, darkMode, toggleDarkMode, t } = useLocale();
+  const { language, toggleLocale, darkMode, toggleDarkMode, t } = useLocale();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [platformOpen, setPlatformOpen] = useState(false);
 
@@ -182,14 +189,38 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           <PWAInstallButton />
 
+          {onOpenVoiceStudio && (
+            <button
+              type="button"
+              onClick={onOpenVoiceStudio}
+              title="Multilingual AI Voice Calling"
+              aria-label="Open AI Voice Calling Studio"
+              className="p-2 rounded-xl border border-[#D4E4D8] bg-[#F2F8F3] hover:bg-[#146B45] hover:text-white text-[#146B45] cursor-pointer transition-colors"
+            >
+              <PhoneCall className="w-4 h-4" />
+            </button>
+          )}
+
+          {onOpenAccessibility && (
+            <button
+              type="button"
+              onClick={onOpenAccessibility}
+              title="Accessibility & 5-language settings"
+              aria-label="Open accessibility preferences"
+              className="p-2 rounded-xl border border-[#D4E4D8] bg-[#F2F8F3] hover:bg-[#EAF3EC] text-[#202B25] cursor-pointer"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={toggleLocale}
-            title="Toggle English / Telugu"
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E2E8F0] bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-[#0F172A] cursor-pointer"
+            title="Cycle language (EN / TE / HI / TA / KN)"
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#D4E4D8] bg-[#F2F8F3] hover:bg-[#EAF3EC] text-[11px] font-semibold text-[#202B25] cursor-pointer whitespace-nowrap"
           >
-            <Languages className="w-3.5 h-3.5 text-[#1B4332]" />
-            <span>{locale === 'en' ? 'EN | తెలుగు' : 'తెలుగు | EN'}</span>
+            <Languages className="w-3.5 h-3.5 text-[#146B45]" />
+            <span>{language.toUpperCase()}</span>
           </button>
 
           <button
@@ -197,12 +228,12 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={toggleDarkMode}
             aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
             title={darkMode ? 'Light mode' : 'Dark mode'}
-            className="p-2 rounded-xl border border-[#E2E8F0] bg-slate-50 hover:bg-slate-100 text-[#0F172A] cursor-pointer"
+            className="p-2 rounded-xl border border-[#D4E4D8] bg-[#F2F8F3] hover:bg-[#EAF3EC] text-[#202B25] cursor-pointer"
           >
             {darkMode ? <Sun className="w-4 h-4 text-amber-500" /> : <Moon className="w-4 h-4" />}
           </button>
 
-          {isAuthenticated && notificationSlot}
+          {notificationSlot}
 
           {isAuthenticated && user ? (
             <div className="hidden lg:flex items-center gap-2 shrink-0">
@@ -359,10 +390,10 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={toggleLocale}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#E2E8F0] text-xs font-semibold text-[#0F172A]"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#D4E4D8] text-xs font-semibold text-[#202B25]"
             >
-              <Languages className="w-3.5 h-3.5 text-[#1B4332]" />
-              <span>{locale === 'en' ? 'తెలుగు (TE)' : 'English (EN)'}</span>
+              <Languages className="w-3.5 h-3.5 text-[#146B45]" />
+              <span>Lang: {language.toUpperCase()}</span>
             </button>
           </div>
 

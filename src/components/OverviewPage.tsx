@@ -181,18 +181,28 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       <section className="pt-2">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="max-w-3xl space-y-3.5">
-            <p className="text-xs font-semibold text-[#2D6A4F] tracking-wide">
-              Two-Pathway Sustainability Platform · {ROLE_SUMMARIES[role].label}
+            <p className="text-xs font-semibold text-[#146B45] dark:text-[#A8D96C] tracking-wide">
+              ECONOVA v4.2 · 3-Tier Circular Sustainability Platform · {ROLE_SUMMARIES[role].label}
             </p>
             <h1
-              className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-[#0F172A] leading-[1.12]"
+              className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-[#202B25] dark:text-[#F2F8F3] leading-[1.12]"
               style={{ textWrap: 'balance' }}
             >
               {t('heroHeadline')}
             </h1>
-            <p className="text-base sm:text-lg text-[#475569] leading-relaxed max-w-2xl">
+            <p className="text-base sm:text-lg text-[#4B6054] dark:text-[#B6CBC0] leading-relaxed max-w-2xl">
               {ROLE_SUMMARIES[role].guidance}
             </p>
+            <div className="pt-1 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => onNavigate('v42-hub', false)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#146B45] hover:bg-[#0F5234] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <span>Open v4.2 11-Role &amp; Voice Hub</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
             {queuedCount > 0 && (
               <p className="inline-block text-xs font-semibold bg-[#FEF3C7] text-[#B45309] border border-amber-300 px-3 py-1 rounded-lg">
                 {queuedCount} queued offline action{queuedCount === 1 ? '' : 's'} will auto-sync on reconnect
@@ -209,8 +219,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               <div className="aspect-[16/9] w-full bg-[#D8F3DC]/40 overflow-hidden relative">
                 {!foodImgError ? (
                   <img
-                    src="/src/assets/images/econova_food_donation_1797594001310.jpg"
-                    alt="Fresh bread loaves and seasonal produce packed cleanly in crates for community food donation"
+                    src="/src/assets/images/econova_food_rescue_1798123720508.jpg"
+                    alt="Volunteers labeling sealed surplus meal boxes inside a sunlit community kitchen"
                     referrerPolicy="no-referrer"
                     onError={() => setFoodImgError(true)}
                     className="w-full h-full object-cover"
@@ -272,8 +282,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               <div className="aspect-[16/9] w-full bg-[#FEF3C7]/40 overflow-hidden relative">
                 {!biogasImgError ? (
                   <img
-                    src="/src/assets/images/econova_biogas_facility_1797594002007.jpg"
-                    alt="Modern anaerobic digestion biogas facility with white geodesic domes and renewable energy infrastructure"
+                    src="/src/assets/images/econova_biogas_loop_1798123722221.jpg"
+                    alt="Modern forest-green anaerobic biogas digester dome surrounded by lush Andhra farmland"
                     referrerPolicy="no-referrer"
                     onError={() => setBiogasImgError(true)}
                     className="w-full h-full object-cover"

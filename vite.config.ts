@@ -15,12 +15,12 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'EcoNova — Food Recovery & Biogas',
+          name: 'ECONOVA v4.2 — Food Rescue & Biogas',
           short_name: 'EcoNova',
           description:
-            'Two-Pathway Sustainability Platform prioritizing safe surplus food donation and converting unavoidable organic waste into renewable biogas energy.',
-          theme_color: '#1B4332',
-          background_color: '#F8FAFC',
+            '3-tier sustainability platform prioritizing safe surplus food donation, animal feed recovery, and renewable biogas energy.',
+          theme_color: '#146B45',
+          background_color: '#F2F8F3',
           display: 'standalone',
           start_url: '/',
           scope: '/',

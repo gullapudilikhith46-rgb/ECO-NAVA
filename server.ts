@@ -7,6 +7,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import multer from 'multer';
 import firebaseConfig from './firebase-applet-config.json';
+import { registerV42Routes } from './server/v42Routes.ts';
+import { registerVoiceV2Routes } from './server/voiceV2Routes.ts';
+import { v42Store } from './server/v42Store.ts';
+import { maskPhoneNumber, normalizeLast10Digits } from './server/voiceV2Store.ts';
 import { isSqlConfigured } from './src/db/index.ts';
 import {
   deleteSqlListing,
@@ -76,16 +80,22 @@ import {
   buildLanguageSelectionPrompt,
   buildOpeningDisclosure,
   buildUnclearSpeechPrompt,
+  clampToAllowedCallingWindowIst,
+  computeNextAllowedWindowStartUtc,
   getExotelConfig,
+  getIstClockParts,
   getVoiceProviderStatus,
   initiateExotelCall,
   isExotelConfigured,
   isSupportedVoiceLanguage,
   isWithinAllowedCallingWindowIst,
+  logExotelConfigStatus,
   normalizeAndValidatePhone,
+  parseSlotWindowIst,
   resolveVoiceLanguageOrFallback,
   verifyExotelWebhookAuth,
 } from './server/exotel.ts';
+import { scheduleAutoVoiceCallForBooking, VoiceCallScheduler } from './server/voiceScheduler.ts';
 import { PlatformStore } from './server/platformStore.ts';
 import { NgoStore } from './server/ngoStore.ts';
 import {
@@ -155,6 +165,7 @@ export function createApiApp(
   const platformStore = new PlatformStore(
     storeArg ? path.resolve(uploadsDir, '..', 'platform-db.json') : undefined
   );
+  const voiceScheduler = new VoiceCallScheduler(platformStore);
   const ngoStore = new NgoStore(
     storeArg
       ? path.resolve(uploadsDir, '..', 'ngo-db.json')
@@ -1949,6 +1960,18 @@ export function createApiApp(
             recordingAllowed: cfg.allowRecording && prefs.allowCallRecording,
           });
 
+          const schedCfg = platformStore.getVoiceScheduleConfig();
+          const winOverride = {
+            start: schedCfg.allowedWindowStartIst,
+            end: schedCfg.allowedWindowEndIst,
+          };
+          const inWindowNow = isWithinAllowedCallingWindowIst(cfg, new Date(), winOverride);
+          const nextWin = computeNextAllowedWindowStartUtc(
+            new Date(),
+            schedCfg.allowedWindowStartIst,
+            schedCfg.allowedWindowEndIst
+          );
+
           if (prefs.optedOut || !prefs.voiceCallConsent || !prefs.allowBookingConfirmation) {
             const rec = platformStore.createVoiceCall({
               userId: actor.id,
@@ -1984,6 +2007,11 @@ export function createApiApp(
               language: prefs.preferredLanguage,
               status: 'blocked-unconfigured',
               statusDetail: 'Exotel provider credentials are not configured on the server.',
+              scheduledFor: inWindowNow ? undefined : nextWin.toISOString(),
+              autoScheduled: !inWindowNow,
+              scheduleReason: inWindowNow
+                ? undefined
+                : `Deferred to ${getIstClockParts(nextWin).label} (awaiting Exotel credentials)`,
               recordingAllowed: cfg.allowRecording && prefs.allowCallRecording,
               disclosurePlayed: false,
               dltEntityIdConfigured: Boolean(cfg.dltEntityId),
@@ -2010,7 +2038,8 @@ export function createApiApp(
               callId: rec.id,
               note: 'Exotel voice provider is not configured on the server.',
             };
-          } else if (!isWithinAllowedCallingWindowIst(cfg)) {
+          } else if (!inWindowNow) {
+            const nextLabel = getIstClockParts(nextWin).label;
             const rec = platformStore.createVoiceCall({
               userId: actor.id,
               customerName: actor.fullName,
@@ -2020,7 +2049,10 @@ export function createApiApp(
               callType: 'booking-confirmation',
               language: prefs.preferredLanguage,
               status: 'queued',
-              statusDetail: `Queued outside permitted calling hours (${cfg.quietStart}–${cfg.quietEnd} IST).`,
+              statusDetail: `Queued outside permitted calling hours (${schedCfg.allowedWindowStartIst}–${schedCfg.allowedWindowEndIst} IST). Scheduled for ${nextLabel}.`,
+              scheduledFor: nextWin.toISOString(),
+              autoScheduled: true,
+              scheduleReason: `Deferred to next permitted IST calling window (${schedCfg.allowedWindowStartIst}–${schedCfg.allowedWindowEndIst} IST)`,
               recordingAllowed: cfg.allowRecording && prefs.allowCallRecording,
               disclosurePlayed: false,
               dltEntityIdConfigured: Boolean(cfg.dltEntityId),
@@ -2030,10 +2062,14 @@ export function createApiApp(
               bookingId: booking.id,
               callId: rec.id,
               voiceStatus: 'queued',
-              note: `Confirmation call queued until ${cfg.quietStart} IST for ${booking.id}.`,
+              note: `Confirmation call scheduled for ${nextLabel} for ${booking.id}.`,
               notifyAdmin: true,
             });
-            voiceOutcome = { status: 'queued', callId: rec.id, note: 'Queued for permitted calling hours.' };
+            voiceOutcome = {
+              status: 'queued',
+              callId: rec.id,
+              note: `Scheduled for next permitted calling window (${nextLabel}).`,
+            };
           } else {
             const rec = platformStore.createVoiceCall({
               userId: actor.id,
@@ -2089,6 +2125,25 @@ export function createApiApp(
             });
             voiceOutcome = { status: 'queued', callId: rec.id, note: 'Confirmation call dispatched.' };
           }
+
+          // Auto-schedule pre-pickup appointment reminder at the required timeline
+          if (schedCfg.enabled) {
+            const slot = parseSlotWindowIst(booking.pickupDate, booking.timeSlot);
+            if (slot && slot.endUtc.getTime() > Date.now()) {
+              const reminderTarget = new Date(
+                slot.startUtc.getTime() - schedCfg.reminderLeadMinutes * 60_000
+              );
+              const nowDate = new Date();
+              const effectiveTarget =
+                reminderTarget.getTime() > nowDate.getTime() ? reminderTarget : nowDate;
+              scheduleAutoVoiceCallForBooking(platformStore, {
+                booking,
+                callType: 'appointment-reminder',
+                targetTime: effectiveTarget,
+                scheduleReason: `Auto reminder (${schedCfg.reminderLeadMinutes}m before ${booking.pickupDate} ${booking.timeSlot})`,
+              });
+            }
+          }
         } catch (voiceErr) {
           voiceOutcome = {
             status: 'failed',
@@ -2117,6 +2172,44 @@ export function createApiApp(
         { id: actor.id, isAdmin: actor.role === 'admin' },
         body
       );
+      if (body.action === 'cancel') {
+        platformStore.cancelScheduledVoiceCallsForBooking(
+          booking.id,
+          `Cancelled automatically because booking ${booking.id} was cancelled.`
+        );
+      } else if (body.action === 'reschedule') {
+        platformStore.cancelScheduledVoiceCallsForBooking(
+          booking.id,
+          `Superseded by reschedule of ${booking.id} to ${booking.pickupDate} (${booking.timeSlot}).`,
+          ['appointment-reminder', 'missed-pickup', 'reschedule-followup']
+        );
+        const schedCfg = platformStore.getVoiceScheduleConfig();
+        if (schedCfg.enabled) {
+          const followupAt = new Date(Date.now() + schedCfg.rescheduleFollowupDelayMinutes * 60_000);
+          scheduleAutoVoiceCallForBooking(platformStore, {
+            booking,
+            callType: 'reschedule-followup',
+            targetTime: followupAt,
+            scheduleReason: `Reschedule confirmation (${booking.pickupDate} ${booking.timeSlot})`,
+            allowDuplicate: true,
+          });
+          const newSlot = parseSlotWindowIst(booking.pickupDate, booking.timeSlot);
+          if (newSlot && newSlot.endUtc.getTime() > Date.now()) {
+            const reminderTarget = new Date(
+              newSlot.startUtc.getTime() - schedCfg.reminderLeadMinutes * 60_000
+            );
+            const effectiveTarget =
+              reminderTarget.getTime() > Date.now() ? reminderTarget : new Date();
+            scheduleAutoVoiceCallForBooking(platformStore, {
+              booking,
+              callType: 'appointment-reminder',
+              targetTime: effectiveTarget,
+              scheduleReason: `Auto reminder (${schedCfg.reminderLeadMinutes}m before ${booking.pickupDate} ${booking.timeSlot})`,
+              allowDuplicate: true,
+            });
+          }
+        }
+      }
       res.json({ booking });
     } catch (err) {
       next(err);
@@ -2169,6 +2262,30 @@ export function createApiApp(
           result.booking.customerId
         );
 
+        const schedCfgForStatus = platformStore.getVoiceScheduleConfig();
+        const winOverrideForStatus = {
+          start: schedCfgForStatus.allowedWindowStartIst,
+          end: schedCfgForStatus.allowedWindowEndIst,
+        };
+
+        // Cancel stale pre-pickup calls & auto-schedule post-pickup satisfaction survey on completion
+        if (result.booking.status === 'Completed') {
+          platformStore.cancelScheduledVoiceCallsForBooking(
+            result.booking.id,
+            `Cancelled automatically because booking ${result.booking.id} was completed.`,
+            ['booking-confirmation', 'appointment-reminder', 'missed-pickup', 'driver-approaching']
+          );
+          if (schedCfgForStatus.enabled) {
+            const surveyAt = new Date(Date.now() + schedCfgForStatus.surveyDelayMinutes * 60_000);
+            scheduleAutoVoiceCallForBooking(platformStore, {
+              booking: result.booking,
+              callType: 'satisfaction-survey',
+              targetTime: surveyAt,
+              scheduleReason: `Auto satisfaction survey (${schedCfgForStatus.surveyDelayMinutes}m after completion)`,
+            });
+          }
+        }
+
         // Automatically dispatch driver-approaching voice alert if consented & provider configured
         if (result.booking.trackingStage === 'Driver on the way') {
           try {
@@ -2181,7 +2298,7 @@ export function createApiApp(
               !prefs.optedOut &&
               prefs.allowDriverAlerts &&
               isExotelConfigured(cfg) &&
-              isWithinAllowedCallingWindowIst(cfg)
+              isWithinAllowedCallingWindowIst(cfg, new Date(), winOverrideForStatus)
             ) {
               const norm = normalizeAndValidatePhone(rawPhone);
               const disclosure = buildOpeningDisclosure({
@@ -2563,10 +2680,166 @@ export function createApiApp(
   // =====================================================================
   // EcoNova AI Voice Assistant (Exotel PSTN + Gemini Multilingual Voice)
   // =====================================================================
-  app.get('/api/voice/status', requireAuth, (_req: Request, res: Response) => {
-    // Returns safe boolean configuration flags only — never secrets or tokens
-    res.json(getVoiceProviderStatus());
+  app.get('/api/voice/status', requireAuth, (req: Request, res: Response) => {
+    // Returns safe boolean configuration flags + timeline scheduler status only — never secrets or tokens
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const schedCfg = platformStore.getVoiceScheduleConfig();
+    const base = getVoiceProviderStatus();
+    res.json({
+      ...base,
+      allowedCallingWindowIst: `${schedCfg.allowedWindowStartIst} – ${schedCfg.allowedWindowEndIst} IST`,
+      scheduleConfig: schedCfg,
+      scheduler: actor.role === 'admin' ? voiceScheduler.getStatus() : undefined,
+    });
   });
+
+  app.get('/api/voice/schedule', requireAuth, (req: Request, res: Response) => {
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const scheduleConfig = platformStore.getVoiceScheduleConfig();
+    const scheduler = voiceScheduler.getStatus();
+    if (actor.role === 'admin') {
+      res.json({ scheduleConfig, scheduler });
+      return;
+    }
+    res.json({
+      scheduleConfig: {
+        enabled: scheduleConfig.enabled,
+        allowedWindowStartIst: scheduleConfig.allowedWindowStartIst,
+        allowedWindowEndIst: scheduleConfig.allowedWindowEndIst,
+        reminderLeadMinutes: scheduleConfig.reminderLeadMinutes,
+        missedPickupGraceMinutes: scheduleConfig.missedPickupGraceMinutes,
+        surveyDelayMinutes: scheduleConfig.surveyDelayMinutes,
+      },
+      scheduler: {
+        currentlyWithinAllowedWindow: scheduler.currentlyWithinAllowedWindow,
+        currentIstTime: scheduler.currentIstTime,
+        nextAllowedWindowStartIso: scheduler.nextAllowedWindowStartIso,
+      },
+    });
+  });
+
+  app.patch(
+    '/api/voice/schedule',
+    requireAuth,
+    requireRole(['admin']),
+    (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        assertNoTemperaturePayload(body);
+        const updated = platformStore.updateVoiceScheduleConfig({
+          enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+          allowedWindowStartIst:
+            typeof body.allowedWindowStartIst === 'string' ? body.allowedWindowStartIst : undefined,
+          allowedWindowEndIst:
+            typeof body.allowedWindowEndIst === 'string' ? body.allowedWindowEndIst : undefined,
+          reminderLeadMinutes: body.reminderLeadMinutes !== undefined ? Number(body.reminderLeadMinutes) : undefined,
+          missedPickupGraceMinutes:
+            body.missedPickupGraceMinutes !== undefined ? Number(body.missedPickupGraceMinutes) : undefined,
+          surveyDelayMinutes: body.surveyDelayMinutes !== undefined ? Number(body.surveyDelayMinutes) : undefined,
+          rescheduleFollowupDelayMinutes:
+            body.rescheduleFollowupDelayMinutes !== undefined
+              ? Number(body.rescheduleFollowupDelayMinutes)
+              : undefined,
+          pollIntervalSeconds: body.pollIntervalSeconds !== undefined ? Number(body.pollIntervalSeconds) : undefined,
+          maxRetries: body.maxRetries !== undefined ? Number(body.maxRetries) : undefined,
+          retryDelayMinutes: body.retryDelayMinutes !== undefined ? Number(body.retryDelayMinutes) : undefined,
+        });
+        voiceScheduler.restartIfNeeded();
+        res.json({ scheduleConfig: updated, scheduler: voiceScheduler.getStatus() });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/voice/scheduler/run',
+    requireAuth,
+    requireRole(['admin']),
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const callbackBase = process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`;
+        const summary = await voiceScheduler.runOnce(new Date(), { callbackBase, force: true });
+        res.json({ summary, scheduler: voiceScheduler.getStatus() });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  app.patch(
+    '/api/voice/calls/:id/schedule',
+    requireAuth,
+    requireRole(['admin']),
+    (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const call = platformStore.getVoiceCallById(String(req.params.id));
+        if (!call) {
+          throw new ApiValidationError('Voice call record not found.', 404);
+        }
+        if (call.status !== 'queued' && call.status !== 'blocked-unconfigured') {
+          throw new ApiValidationError(`Cannot reschedule a call with status "${call.status}".`, 400);
+        }
+        const rawTime = String((req.body ?? {}).scheduledFor ?? '').trim();
+        const parsed = new Date(rawTime);
+        if (!rawTime || Number.isNaN(parsed.getTime())) {
+          throw new ApiValidationError('Provide a valid ISO timestamp for scheduledFor.', 400);
+        }
+        const schedCfg = platformStore.getVoiceScheduleConfig();
+        const { scheduledAt, adjusted } = clampToAllowedCallingWindowIst(
+          parsed,
+          schedCfg.allowedWindowStartIst,
+          schedCfg.allowedWindowEndIst
+        );
+        const label = getIstClockParts(scheduledAt).label;
+        const updated = platformStore.updateVoiceCallById(call.id, {
+          status: 'queued',
+          scheduledFor: scheduledAt.toISOString(),
+          scheduleReason: adjusted
+            ? `Rescheduled by admin (adjusted to ${schedCfg.allowedWindowStartIst}–${schedCfg.allowedWindowEndIst} IST)`
+            : 'Rescheduled by admin',
+          statusDetail: adjusted
+            ? `Rescheduled to ${label} (clamped to permitted IST calling hours).`
+            : `Rescheduled to ${label}.`,
+        });
+        res.json({ call: updated, adjustedForCallingWindow: adjusted });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/voice/calls/:id/cancel',
+    requireAuth,
+    (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const actor = (req as AuthenticatedRequest).authUser!;
+        const call = platformStore.getVoiceCallById(String(req.params.id));
+        if (!call) {
+          throw new ApiValidationError('Voice call record not found.', 404);
+        }
+        if (actor.role !== 'admin' && call.userId !== actor.id) {
+          throw new ApiValidationError('Not authorized to cancel this call.', 403);
+        }
+        if (call.status !== 'queued' && call.status !== 'blocked-unconfigured') {
+          throw new ApiValidationError(`Cannot cancel a call with status "${call.status}".`, 400);
+        }
+        const reason =
+          typeof (req.body ?? {}).reason === 'string' && String((req.body ?? {}).reason).trim()
+            ? String((req.body ?? {}).reason).trim()
+            : `Cancelled by ${actor.role === 'admin' ? 'admin' : 'customer'}.`;
+        const updated = platformStore.updateVoiceCallById(call.id, {
+          status: 'cancelled',
+          statusDetail: reason,
+          cancelledAt: new Date().toISOString(),
+        });
+        res.json({ call: updated });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
 
   app.get('/api/voice/consent', requireAuth, (req: Request, res: Response) => {
     const actor = (req as AuthenticatedRequest).authUser!;
@@ -2720,12 +2993,17 @@ export function createApiApp(
         }
 
         const cfg = getExotelConfig();
-        if (!isWithinAllowedCallingWindowIst(cfg)) {
-          throw new ApiValidationError(
-            `Outbound customer calls are restricted to ${cfg.quietStart}–${cfg.quietEnd} IST per calling policy.`,
-            400
-          );
-        }
+        const schedCfg = platformStore.getVoiceScheduleConfig();
+        const winOverride = {
+          start: schedCfg.allowedWindowStartIst,
+          end: schedCfg.allowedWindowEndIst,
+        };
+        const rawScheduledFor = typeof (req.body as { scheduledFor?: unknown }).scheduledFor === 'string'
+          ? (req.body as { scheduledFor: string }).scheduledFor.trim()
+          : '';
+        const queueForNextWindow = Boolean(
+          (req.body as { queueForNextWindow?: unknown }).queueForNextWindow
+        );
 
         const customerName = body.customerName || booking?.customerName || 'Customer';
         const disclosure = buildOpeningDisclosure({
@@ -2738,6 +3016,67 @@ export function createApiApp(
           driverName: booking?.assignedDriverName,
           recordingAllowed: cfg.allowRecording && prefs.allowCallRecording,
         });
+
+        // Handle explicit scheduled call or queue-for-next-window request
+        if (rawScheduledFor || (queueForNextWindow && !isWithinAllowedCallingWindowIst(cfg, new Date(), winOverride))) {
+          let desiredDate: Date;
+          if (rawScheduledFor) {
+            desiredDate = new Date(rawScheduledFor);
+            if (Number.isNaN(desiredDate.getTime())) {
+              throw new ApiValidationError('Invalid scheduledFor timestamp. Provide a valid ISO date/time.', 400);
+            }
+          } else {
+            desiredDate = new Date();
+          }
+          const { scheduledAt, adjusted } = clampToAllowedCallingWindowIst(
+            desiredDate,
+            schedCfg.allowedWindowStartIst,
+            schedCfg.allowedWindowEndIst
+          );
+          const targetLabel = getIstClockParts(scheduledAt).label;
+          const rec = platformStore.createVoiceCall({
+            userId: targetUserId,
+            customerName,
+            phoneMasked: norm.masked,
+            phoneLast4: norm.last4,
+            bookingId: booking?.id,
+            callType,
+            language,
+            status: 'queued',
+            statusDetail: isExotelConfigured(cfg)
+              ? adjusted
+                ? `Scheduled for ${targetLabel} (adjusted to permitted hours ${schedCfg.allowedWindowStartIst}–${schedCfg.allowedWindowEndIst} IST).`
+                : `Scheduled for ${targetLabel}.`
+              : `Scheduled for ${targetLabel}; paused until Exotel credentials are configured.`,
+            scheduledFor: scheduledAt.toISOString(),
+            autoScheduled: false,
+            scheduleReason: adjusted
+              ? `Admin scheduled (clamped to ${schedCfg.allowedWindowStartIst}–${schedCfg.allowedWindowEndIst} IST)`
+              : 'Admin scheduled call',
+            recordingAllowed: cfg.allowRecording && prefs.allowCallRecording,
+            disclosurePlayed: false,
+            dltEntityIdConfigured: Boolean(cfg.dltEntityId),
+            isTestCall: false,
+            initialTranscript: [
+              {
+                id: `vt-${Date.now()}`,
+                speaker: 'system',
+                text: `Scheduled disclosure (${language}) for ${targetLabel}: ${disclosure}`,
+                language,
+                timestamp: new Date().toISOString(),
+              },
+            ],
+          });
+          res.status(201).json({ call: rec, scheduled: true, adjustedForCallingWindow: adjusted });
+          return;
+        }
+
+        if (!isWithinAllowedCallingWindowIst(cfg, new Date(), winOverride)) {
+          throw new ApiValidationError(
+            `Outbound customer calls are restricted to ${schedCfg.allowedWindowStartIst}–${schedCfg.allowedWindowEndIst} IST per calling policy. Enable "queueForNextWindow" or specify "scheduledFor" to schedule it.`,
+            400
+          );
+        }
 
         const rec = platformStore.createVoiceCall({
           userId: targetUserId,
@@ -4724,6 +5063,125 @@ export function createApiApp(
     }
   );
 
+  // ECONOVA v4.2 Platform Hub, 3-Tier Ledger, Governance & Voice Routes
+  registerV42Routes(app, {
+    requireAuth,
+    requireRole,
+    assertNoTemperaturePayload,
+  });
+
+  // Multilingual AI Voice Calling Module (v2) — /api/voice/session & Admin Call Center
+  registerVoiceV2Routes(app, {
+    requireAuth,
+    requireRole,
+    assertNoTemperaturePayload,
+    lookupCallerByPhone: (digits10: string) => {
+      // 1. Check verified NGO profiles
+      const ngo = ngoStore
+        .listAllNgos()
+        .find((n) => normalizeLast10Digits(n.phone) === digits10);
+      if (ngo) {
+        return {
+          profileId: ngo.id,
+          profileType: 'ngo',
+          name: ngo.organizationName,
+          phoneMasked: maskPhoneNumber(ngo.phone),
+          savedAddress: ngo.address,
+          neighborhood: ngo.city || ngo.district || 'Bhimavaram',
+          preferredLanguage: 'en',
+        };
+      }
+      // 2. Check Venue QR Standees
+      const venue = v42Store.findVenueByPhone(digits10);
+      if (venue) {
+        return {
+          profileId: venue.id,
+          profileType: 'venue',
+          name: venue.venueName,
+          phoneMasked: venue.managerPhoneMasked,
+          savedAddress: venue.pickupAddress,
+          neighborhood: venue.neighborhood,
+          preferredLanguage: 'en',
+        };
+      }
+      // 3. Check Donor waste bookings
+      const booking = platformStore
+        .listBookings({ userId: 'system', isAdmin: true })
+        .find((b) => normalizeLast10Digits(b.customerPhone) === digits10);
+      if (booking) {
+        return {
+          profileId: booking.customerId,
+          profileType: 'donor',
+          name: booking.customerName,
+          phoneMasked: maskPhoneNumber(booking.customerPhone),
+          savedAddress: booking.pickupAddress,
+          neighborhood: booking.serviceArea || 'Bhimavaram Central',
+          preferredLanguage: 'en',
+        };
+      }
+      return null;
+    },
+    lookupBookingStatus: (query: string) => {
+      const q = query.trim().toUpperCase();
+      const booking = platformStore
+        .listBookings({ userId: 'system', isAdmin: true })
+        .find((b) => b.id.toUpperCase() === q || b.id.toUpperCase().includes(q));
+      if (booking) {
+        return {
+          found: true,
+          id: booking.id,
+          status: booking.status,
+          summary: `${booking.wasteCategory} (${booking.estimatedQtyKg} kg) — ${booking.trackingStage || booking.status}`,
+          pickupWindow: `${booking.pickupDate} · ${booking.timeSlot}`,
+        };
+      }
+      const snap = store.getState();
+      const listing = snap.listings.find(
+        (l) => l.id.toUpperCase() === q || (l.trackingId ?? '').toUpperCase() === q
+      );
+      if (listing) {
+        return {
+          found: true,
+          id: listing.id,
+          status: listing.status,
+          summary: `${listing.title} (${listing.estimatedMeals} meals) at ${listing.neighborhood}`,
+          pickupWindow: listing.pickupWindow,
+        };
+      }
+      const v42Batch = v42Store
+        .getSnapshot()
+        .batches.find((b) => b.id.toUpperCase() === q || b.qrToken.toUpperCase() === q);
+      if (v42Batch) {
+        return {
+          found: true,
+          id: v42Batch.id,
+          status: v42Batch.state,
+          summary: `${v42Batch.title} (${v42Batch.remainingMeals} meals remaining, ${v42Batch.storageClass})`,
+          pickupWindow: v42Batch.neighborhood,
+        };
+      }
+      return { found: false };
+    },
+    listUrgentUnclaimedCount: () => {
+      const now = Date.now();
+      const twoHoursMs = 2 * 3_600_000;
+      const listingCount = store
+        .getState()
+        .listings.filter(
+          (l) => l.status === 'Listed' && l.expiresAtMs > now && l.expiresAtMs - now <= twoHoursMs
+        ).length;
+      const batchCount = v42Store
+        .getSnapshot()
+        .batches.filter(
+          (b) =>
+            b.state === 'Listed' &&
+            Date.parse(b.expiresAt) > now &&
+            Date.parse(b.expiresAt) - now <= twoHoursMs
+        ).length;
+      return listingCount + batchCount;
+    },
+  });
+
   // Unknown API route fallback
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });
@@ -4745,6 +5203,7 @@ export function createApiApp(
   app.locals.store = store;
   app.locals.platformStore = platformStore;
   app.locals.ngoStore = ngoStore;
+  app.locals.voiceScheduler = voiceScheduler;
   app.locals.locationBroadcaster = locationBroadcaster;
   return app;
 }
@@ -4780,8 +5239,11 @@ async function startServer() {
   }
 
   const port = Number(process.env.PORT) || 3000;
+  const voiceScheduler = app.locals.voiceScheduler as VoiceCallScheduler;
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`EcoNova server listening on http://0.0.0.0:${port}`);
+    logExotelConfigStatus();
+    voiceScheduler.start();
   });
 
   const liveWss = new WebSocketServer({ noServer: true });

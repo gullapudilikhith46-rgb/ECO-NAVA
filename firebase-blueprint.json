@@ -216,6 +216,90 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "actorUid", "actorName", "actorRole", "action", "targetId", "pathway", "note", "createdAt"]
+    },
+    "AiCallV2": {
+      "title": "AiCallV2",
+      "description": "Auditable multilingual AI voice call record (no thermal fields, masked phone only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["Completed", "Failed", "Escalated", "Dropped", "Voicemail", "Busy", "NoAnswer"] },
+        "caller": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "matched_profile_id": { "type": "string", "maxLength": 64 },
+        "language": { "type": "string", "enum": ["en", "te", "hi", "ta", "kn"] },
+        "duration": { "type": "number" },
+        "priority": { "type": "string", "enum": ["normal", "high", "critical"] },
+        "consent_given": { "type": "boolean" },
+        "confirmation_status": { "type": "string", "enum": ["pending", "confirmed", "rejected", "not_required"] },
+        "call_mode": { "type": "string", "enum": ["live", "sandbox_transcript_test"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "error_code": { "type": "string", "maxLength": 80 },
+        "linked_record_id": { "type": "string", "maxLength": 64 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "status", "caller", "language", "duration", "priority", "consent_given", "confirmation_status", "call_mode", "summary", "created_at"]
+    },
+    "CallTranscriptSummary": {
+      "title": "CallTranscriptSummary",
+      "description": "Consent-gated multilingual call transcript and summary record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "call_id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "language": { "type": "string", "enum": ["en", "te", "hi", "ta", "kn"] },
+        "transcript_text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "summary_text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "call_id", "ownerUid", "language", "transcript_text", "summary_text", "created_at"]
+    },
+    "CallbackTicket": {
+      "title": "CallbackTicket",
+      "description": "Missed/dropped/voicemail/critical callback queue ticket.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "call_id": { "type": "string", "maxLength": 64 },
+        "caller_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "language": { "type": "string", "enum": ["en", "te", "hi", "ta", "kn"] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "priority": { "type": "string", "enum": ["normal", "high", "critical"] },
+        "status": { "type": "string", "enum": ["Pending", "Retried", "Resolved"] },
+        "retry_count": { "type": "number" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "caller_name", "language", "reason", "priority", "status", "retry_count", "created_at", "updated_at"]
+    },
+    "VoiceFeedback": {
+      "title": "VoiceFeedback",
+      "description": "Post-call language understanding accuracy feedback.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "call_id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "language": { "type": "string", "enum": ["en", "te", "hi", "ta", "kn"] },
+        "understood_boolean": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "call_id", "ownerUid", "language", "understood_boolean", "created_at"]
+    },
+    "VoiceSystemSettings": {
+      "title": "VoiceSystemSettings",
+      "description": "Admin-configurable voice duration, budget, and recording consent policy.",
+      "type": "object",
+      "properties": {
+        "voice_max_duration_sec": { "type": "number" },
+        "voice_daily_outbound_cap": { "type": "number" },
+        "voice_monthly_minute_budget": { "type": "number" },
+        "voice_recording_mode": { "type": "string", "enum": ["transcript_only", "full", "off"] },
+        "support_phone_number": { "type": "string", "minLength": 10, "maxLength": 20, "pattern": "^\\+?[0-9 ]{10,16}$" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["voice_max_duration_sec", "voice_daily_outbound_cap", "voice_monthly_minute_budget", "voice_recording_mode", "updated_at"]
     }
   },
   "firestore": {
@@ -250,6 +334,26 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditRecord" },
       "description": "Immutable append-only audit log of user and operator actions."
+    },
+    "/ai_calls/{callId}": {
+      "schema": { "$ref": "#/entities/AiCallV2" },
+      "description": "Auditable AI voice call metadata without thermal readings or raw phone numbers."
+    },
+    "/call_transcripts_summaries/{transcriptId}": {
+      "schema": { "$ref": "#/entities/CallTranscriptSummary" },
+      "description": "Consent-gated multilingual transcripts and call summaries."
+    },
+    "/callback_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/CallbackTicket" },
+      "description": "Admin callback queue for missed, dropped, voicemail, or critical escalation calls."
+    },
+    "/voice_feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/VoiceFeedback" },
+      "description": "Post-call per-language accuracy ratings."
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/VoiceSystemSettings" },
+      "description": "Admin-managed voice guardrails (duration cap, daily cap, minute budget, recording mode)."
     }
   }
 }

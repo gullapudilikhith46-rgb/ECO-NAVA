@@ -2860,3 +2860,1097 @@ test('21. NGO Receiver Portal end-to-end: registration, doc review, verification
   }
 });
 
+test('22. Exotel subdomain normalization, hostname validation, config diagnostics, and outbound URL guard', async () => {
+  const {
+    normalizeExotelSubdomain,
+    isValidExotelSubdomain,
+    validateExotelConfig,
+    isExotelConfigured,
+    initiateExotelCall,
+  } = await import('../server/exotel.ts');
+
+  // 1. Normalization handles protocols, casing, quotes, whitespace, userinfo, ports, paths, trailing slashes/dots
+  assert.equal(normalizeExotelSubdomain(undefined), 'api.exotel.com');
+  assert.equal(normalizeExotelSubdomain('   '), 'api.exotel.com');
+  assert.equal(normalizeExotelSubdomain('  HTTPS://api.in.exotel.com/  '), 'api.in.exotel.com');
+  assert.equal(
+    normalizeExotelSubdomain('"https://api.exotel.com/v1/Accounts/xyz/Calls/connect.json"'),
+    'api.exotel.com'
+  );
+  assert.equal(normalizeExotelSubdomain('https://mykey:mytoken@api.in.exotel.com:443/'), 'api.in.exotel.com');
+  assert.equal(normalizeExotelSubdomain('@api.in.exotel.com./'), 'api.in.exotel.com');
+  // Path with @ must NOT trick normalization into extracting a valid Exotel host
+  assert.equal(normalizeExotelSubdomain('https://evil.com/user@api.exotel.com'), 'evil.com');
+
+  // 2. Strict Exotel hostname validation
+  assert.equal(isValidExotelSubdomain('api.in.exotel.com'), true);
+  assert.equal(isValidExotelSubdomain('api.exotel.com'), true);
+  assert.equal(isValidExotelSubdomain('evil.com'), false);
+  assert.equal(isValidExotelSubdomain('evil-exotel.com'), false);
+  assert.equal(isValidExotelSubdomain('api..exotel.com'), false);
+  assert.equal(isValidExotelSubdomain('my_exotel_subdomain'), false);
+
+  // 3. Config validation catches missing vars, placeholders, bad caller ID, invalid subdomain without leaking secrets
+  const secretToken = 'SUPER_SECRET_TOKEN_XYZ_12345';
+  const badResult = validateExotelConfig({
+    apiKey: 'YOUR_API_KEY',
+    apiToken: secretToken,
+    subdomain: 'evil-exotel.com',
+    sid: '',
+    callerId: 'not-a-phone',
+    appUrl: '',
+    webhookSecret: '',
+    dltEntityId: '',
+    allowRecording: false,
+    quietStart: '09:00',
+    quietEnd: '21:00',
+  });
+  assert.equal(badResult.valid, false);
+  assert.deepEqual(badResult.missing, ['EXOTEL_SID']);
+  assert.equal(badResult.issues.some((i) => i.includes('EXOTEL_API_KEY')), true);
+  assert.equal(badResult.issues.some((i) => i.includes('EXOTEL_CALLER_ID')), true);
+  assert.equal(badResult.issues.some((i) => i.includes('EXOTEL_SUBDOMAIN')), true);
+  assert.equal(JSON.stringify(badResult).includes(secretToken), false);
+  assert.equal(
+    isExotelConfigured({
+      apiKey: 'validkey',
+      apiToken: 'validtoken',
+      subdomain: 'evil-exotel.com',
+      sid: 'validsid',
+      callerId: '08040001111',
+      appUrl: '',
+      webhookSecret: '',
+      dltEntityId: '',
+      allowRecording: false,
+      quietStart: '09:00',
+      quietEnd: '21:00',
+    }),
+    false
+  );
+
+  // 4. initiateExotelCall URL construction and error guards (mocked fetch, restored in finally)
+  const envKeys = [
+    'EXOTEL_SID',
+    'EXOTEL_API_KEY',
+    'EXOTEL_API_TOKEN',
+    'EXOTEL_SUBDOMAIN',
+    'EXOTEL_CALLER_ID',
+  ] as const;
+  const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let fetchCalls = 0;
+
+  try {
+    // 4a. Missing creds throws 503 naming missing env vars without calling fetch
+    for (const k of envKeys) delete process.env[k];
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      throw new Error('fetch should not be called');
+    }) as typeof fetch;
+
+    await assert.rejects(
+      () =>
+        initiateExotelCall({
+          toE164: '+919876543210',
+          callRecordId: 'call-test-missing',
+          statusCallbackUrl: 'https://example.com/status',
+          recordingAllowed: false,
+        }),
+      (err: unknown) => {
+        const e = err as { statusCode?: number; message?: string };
+        assert.equal(e.statusCode, 503);
+        assert.match(e.message ?? '', /EXOTEL_SID/);
+        assert.match(e.message ?? '', /EXOTEL_API_KEY/);
+        assert.match(e.message ?? '', /EXOTEL_API_TOKEN/);
+        assert.match(e.message ?? '', /EXOTEL_CALLER_ID/);
+        return true;
+      }
+    );
+    assert.equal(fetchCalls, 0);
+
+    // 4b. Invalid subdomain throws 500 with exact hostname error without calling fetch
+    process.env.EXOTEL_SID = 'test_sid_001';
+    process.env.EXOTEL_API_KEY = 'test_key_001';
+    process.env.EXOTEL_API_TOKEN = 'test_token_001';
+    process.env.EXOTEL_CALLER_ID = '08040001111';
+    process.env.EXOTEL_SUBDOMAIN = 'https://evil.com/api.exotel.com';
+
+    await assert.rejects(
+      () =>
+        initiateExotelCall({
+          toE164: '+919876543210',
+          callRecordId: 'call-test-bad-host',
+          statusCallbackUrl: 'https://example.com/status',
+          recordingAllowed: false,
+        }),
+      (err: unknown) => {
+        const e = err as { statusCode?: number; message?: string };
+        assert.equal(e.statusCode, 500);
+        assert.equal(
+          e.message,
+          'EXOTEL_SUBDOMAIN must be a valid Exotel API hostname (e.g., api.exotel.com or api.in.exotel.com).'
+        );
+        return true;
+      }
+    );
+    assert.equal(fetchCalls, 0);
+
+    // 4c. Accidental protocol/uppercase/whitespace/trailing slash is cleanly normalized
+    process.env.EXOTEL_SUBDOMAIN = '  HTTPS://api.in.exotel.com/  ';
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      fetchCalls += 1;
+      capturedUrl = String(input);
+      return new Response(
+        JSON.stringify({ Call: { Sid: 'EXOTEL_TEST_SID_999', Status: 'queued' } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const callRes = await initiateExotelCall({
+      toE164: '+919876543210',
+      callRecordId: 'call-test-ok',
+      statusCallbackUrl: 'https://example.com/status',
+      recordingAllowed: false,
+    });
+    assert.equal(fetchCalls, 1);
+    assert.equal(
+      capturedUrl,
+      'https://api.in.exotel.com/v1/Accounts/test_sid_001/Calls/connect.json'
+    );
+    assert.equal(callRes.providerCallSid, 'EXOTEL_TEST_SID_999');
+    assert.equal(callRes.providerStatus, 'queued');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const k of envKeys) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+  }
+});
+
+test('23. AI voice calling timeline: IST clamping, auto-reminder, deferral, dispatch, missed-pickup, completion survey, cancellation, and RBAC', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const {
+    parseSlotWindowIst,
+    clampToAllowedCallingWindowIst,
+    getIstClockParts,
+  } = await import('../server/exotel.ts');
+  const { createApiApp } = await import('../server.ts');
+  const { EcoNovaStore } = await import('../server/store.ts');
+  const { VoiceCallScheduler } = await import('../server/voiceScheduler.ts');
+
+  // 1. IST timeline math
+  const slot = parseSlotWindowIst('2026-12-20', '10:00 - 12:00');
+  assert.ok(slot);
+  assert.equal(slot.startUtc.toISOString(), '2026-12-20T04:30:00.000Z');
+  assert.equal(slot.endUtc.toISOString(), '2026-12-20T06:30:00.000Z');
+
+  const early = clampToAllowedCallingWindowIst(new Date('2026-12-20T00:30:00.000Z'), '09:00', '21:00'); // 06:00 IST
+  assert.equal(early.adjusted, true);
+  assert.equal(getIstClockParts(early.scheduledAt).label, '2026-12-20 09:00 IST');
+
+  const midday = clampToAllowedCallingWindowIst(new Date('2026-12-20T09:00:00.000Z'), '09:00', '21:00'); // 14:30 IST
+  assert.equal(midday.adjusted, false);
+  assert.equal(getIstClockParts(midday.scheduledAt).label, '2026-12-20 14:30 IST');
+
+  const late = clampToAllowedCallingWindowIst(new Date('2026-12-20T17:00:00.000Z'), '09:00', '21:00'); // 22:30 IST
+  assert.equal(late.adjusted, true);
+  assert.equal(getIstClockParts(late.scheduledAt).label, '2026-12-21 09:00 IST');
+
+  // 2. End-to-end API + scheduler verification
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'econova-voice-timeline-'));
+  const store = new EcoNovaStore(path.join(tmpDir, 'db.json'));
+  const app = createApiApp(store, path.join(tmpDir, 'uploads'), { enableSql: false });
+  const platformStore = app.locals.platformStore as import('../server/platformStore.ts').PlatformStore;
+  const scheduler = app.locals.voiceScheduler as InstanceType<typeof VoiceCallScheduler>;
+
+  const server = await new Promise<import('node:http').Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  const envKeys = [
+    'EXOTEL_SID',
+    'EXOTEL_API_KEY',
+    'EXOTEL_API_TOKEN',
+    'EXOTEL_SUBDOMAIN',
+    'EXOTEL_CALLER_ID',
+  ] as const;
+  const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+  const originalFetch = globalThis.fetch;
+
+  try {
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Unauthenticated /api/voice/schedule -> 401
+    const unauth = await fetch(`${baseUrl}/api/voice/schedule`);
+    assert.equal(unauth.status, 401);
+
+    // Register admin + customer
+    const adminReg = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'EcoNovaClient' },
+      body: JSON.stringify({
+        fullName: 'Timeline Admin',
+        email: 'timeline-admin@econova.org',
+        role: 'admin',
+        password: 'Password123',
+        confirmPassword: 'Password123',
+      }),
+    });
+    assert.equal(adminReg.status, 201);
+    const adminCookie = adminReg.headers.get('set-cookie')?.split(';')[0] ?? '';
+
+    const custReg = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'EcoNovaClient' },
+      body: JSON.stringify({
+        fullName: 'Sita Rao',
+        email: 'sita-timeline@econova.org',
+        role: 'donor',
+        password: 'Password123',
+        confirmPassword: 'Password123',
+      }),
+    });
+    assert.equal(custReg.status, 201);
+    const custCookie = custReg.headers.get('set-cookie')?.split(';')[0] ?? '';
+
+    const adminHeaders = { 'Content-Type': 'application/json', Cookie: adminCookie, 'X-Requested-With': 'EcoNovaClient' };
+    const custHeaders = { 'Content-Type': 'application/json', Cookie: custCookie, 'X-Requested-With': 'EcoNovaClient' };
+
+    // Customer cannot edit schedule or trigger scheduler run
+    assert.equal(
+      (await fetch(`${baseUrl}/api/voice/schedule`, {
+        method: 'PATCH',
+        headers: custHeaders,
+        body: JSON.stringify({ reminderLeadMinutes: 45 }),
+      })).status,
+      403
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/voice/scheduler/run`, {
+        method: 'POST',
+        headers: custHeaders,
+      })).status,
+      403
+    );
+
+    // Invalid calling window (start >= end) rejected with 400
+    assert.equal(
+      (await fetch(`${baseUrl}/api/voice/schedule`, {
+        method: 'PATCH',
+        headers: adminHeaders,
+        body: JSON.stringify({ allowedWindowStartIst: '21:00', allowedWindowEndIst: '09:00' }),
+      })).status,
+      400
+    );
+
+    // Valid schedule update
+    const patchRes = await fetch(`${baseUrl}/api/voice/schedule`, {
+      method: 'PATCH',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        enabled: true,
+        allowedWindowStartIst: '09:00',
+        allowedWindowEndIst: '21:00',
+        reminderLeadMinutes: 60,
+        missedPickupGraceMinutes: 30,
+        surveyDelayMinutes: 30,
+        rescheduleFollowupDelayMinutes: 5,
+        maxRetries: 1,
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+
+    // Customer opts in with valid phone
+    const consentRes = await fetch(`${baseUrl}/api/voice/consent`, {
+      method: 'PATCH',
+      headers: custHeaders,
+      body: JSON.stringify({
+        phone: '+919440281999',
+        preferredLanguage: 'te',
+        voiceCallConsent: true,
+        optedOut: false,
+        allowBookingConfirmation: true,
+        allowReminders: true,
+        allowDriverAlerts: true,
+        allowSurveys: true,
+      }),
+    });
+    assert.equal(consentRes.status, 200);
+
+    // Create a booking for tomorrow in 10:00 - 12:00 IST slot
+    const tomorrowDate = new Date(Date.now() + 2 * 24 * 60 * 60_000).toISOString().slice(0, 10);
+    const bookRes = await fetch(`${baseUrl}/api/bookings`, {
+      method: 'POST',
+      headers: custHeaders,
+      body: JSON.stringify({
+        wasteCategory: 'Biodegradable',
+        estimatedQtyKg: 5,
+        pickupDate: tomorrowDate,
+        timeSlot: '10:00 - 12:00',
+        pickupAddress: '12 Main Rd, Bhimavaram',
+        serviceArea: 'Bhimavaram Central',
+        customerPhone: '+919440281999',
+      }),
+    });
+    assert.equal(bookRes.status, 201);
+    const { booking } = (await bookRes.json()) as { booking: { id: string } };
+
+    // Verify appointment-reminder was auto-scheduled for 09:00 IST on tomorrowDate
+    const allCallsAfterBook = platformStore.listVoiceCalls({ isAdmin: true });
+    const reminderCall = allCallsAfterBook.find(
+      (c) => c.bookingId === booking.id && c.callType === 'appointment-reminder'
+    );
+    assert.ok(reminderCall, 'Expected auto-scheduled appointment-reminder call');
+    assert.equal(reminderCall.autoScheduled, true);
+    assert.equal(getIstClockParts(new Date(reminderCall.scheduledFor!)).label, `${tomorrowDate} 09:00 IST`);
+
+    // Admin schedules a manual call at 22:30 IST -> must clamp to next day 09:00 IST
+    const manualLateUtc = new Date(`${tomorrowDate}T17:00:00.000Z`); // 22:30 IST
+    const manualSchedRes = await fetch(`${baseUrl}/api/voice/calls/trigger`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        bookingId: booking.id,
+        callType: 'reschedule-followup',
+        scheduledFor: manualLateUtc.toISOString(),
+      }),
+    });
+    assert.equal(manualSchedRes.status, 201);
+    const manualSchedJson = (await manualSchedRes.json()) as {
+      scheduled: boolean;
+      adjustedForCallingWindow: boolean;
+      call: { id: string; scheduledFor: string };
+    };
+    assert.equal(manualSchedJson.scheduled, true);
+    assert.equal(manualSchedJson.adjustedForCallingWindow, true);
+
+    // Reschedule that call to tomorrow 11:00 IST
+    const tomorrow11Ist = new Date(`${tomorrowDate}T05:30:00.000Z`);
+    const reschedRes = await fetch(`${baseUrl}/api/voice/calls/${manualSchedJson.call.id}/schedule`, {
+      method: 'PATCH',
+      headers: adminHeaders,
+      body: JSON.stringify({ scheduledFor: tomorrow11Ist.toISOString() }),
+    });
+    assert.equal(reschedRes.status, 200);
+
+    // Cancel that manual call
+    const cancelCallRes = await fetch(`${baseUrl}/api/voice/calls/${manualSchedJson.call.id}/cancel`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ reason: 'Not needed' }),
+    });
+    assert.equal(cancelCallRes.status, 200);
+    assert.equal(((await cancelCallRes.json()) as { call: { status: string } }).call.status, 'cancelled');
+
+    // Honest unconfigured check: due reminder must become blocked-unconfigured without calling fetch
+    for (const k of envKeys) delete process.env[k];
+    let exotelFetchCount = 0;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes('exotel')) {
+        exotelFetchCount += 1;
+        return new Response(
+          JSON.stringify({ Call: { Sid: `EX-${exotelFetchCount}`, Status: 'queued' } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    const at905Ist = new Date(`${tomorrowDate}T03:35:00.000Z`); // 09:05 IST
+    const uncfgRun = await scheduler.runOnce(at905Ist, { force: true });
+    assert.ok(uncfgRun.skippedUnconfigured >= 1);
+    assert.equal(exotelFetchCount, 0);
+    assert.equal(platformStore.getVoiceCallById(reminderCall.id)?.status, 'blocked-unconfigured');
+
+    // Now configure Exotel env vars and run scheduler:
+    // (a) Outside hours (06:00 IST) -> defers, does NOT call Exotel
+    process.env.EXOTEL_SID = 'sched_sid';
+    process.env.EXOTEL_API_KEY = 'sched_key';
+    process.env.EXOTEL_API_TOKEN = 'sched_token';
+    process.env.EXOTEL_SUBDOMAIN = 'api.in.exotel.com';
+    process.env.EXOTEL_CALLER_ID = '08040002222';
+
+    const at600Ist = new Date(`${tomorrowDate}T00:30:00.000Z`);
+    platformStore.updateVoiceCallById(reminderCall.id, {
+      status: 'queued',
+      scheduledFor: at600Ist.toISOString(),
+    });
+    const earlyRun = await scheduler.runOnce(at600Ist, { force: true });
+    assert.equal(earlyRun.deferred, 1);
+    assert.equal(exotelFetchCount, 0);
+    assert.equal(
+      getIstClockParts(new Date(platformStore.getVoiceCallById(reminderCall.id)!.scheduledFor!)).label,
+      `${tomorrowDate} 09:00 IST`
+    );
+
+    // (b) Inside hours (09:05 IST) -> dispatches reminder via Exotel
+    const okRun = await scheduler.runOnce(at905Ist, { force: true });
+    assert.equal(okRun.dispatched, 1);
+    assert.equal(exotelFetchCount, 1);
+    assert.equal(platformStore.getVoiceCallById(reminderCall.id)?.status, 'ringing');
+
+    // (c) After slot end + 30m grace (13:00 IST) -> auto-schedules AND dispatches missed-pickup follow-up
+    const at1300Ist = new Date(`${tomorrowDate}T07:30:00.000Z`);
+    const missedRun = await scheduler.runOnce(at1300Ist, { force: true });
+    assert.equal(missedRun.missedScheduled, 1);
+    assert.equal(missedRun.dispatched, 1);
+    assert.equal(exotelFetchCount, 2);
+
+    // (d) Completing booking auto-schedules satisfaction-survey (+30m clamped to IST window)
+    const completeRes = await fetch(`${baseUrl}/api/bookings/${booking.id}/status`, {
+      method: 'PATCH',
+      headers: adminHeaders,
+      body: JSON.stringify({ status: 'Completed', actualQuantityKg: 5 }),
+    });
+    assert.equal(completeRes.status, 200);
+    const surveyCall = platformStore
+      .listVoiceCalls({ isAdmin: true })
+      .find((c) => c.bookingId === booking.id && c.callType === 'satisfaction-survey');
+    assert.ok(surveyCall, 'Expected satisfaction-survey call scheduled on booking completion');
+    assert.equal(surveyCall.status, 'queued');
+    assert.equal(surveyCall.autoScheduled, true);
+
+    // (e) Cancelling a booking cancels its queued scheduled calls
+    const book2Res = await fetch(`${baseUrl}/api/bookings`, {
+      method: 'POST',
+      headers: custHeaders,
+      body: JSON.stringify({
+        wasteCategory: 'Recyclable',
+        estimatedQtyKg: 3,
+        pickupDate: tomorrowDate,
+        timeSlot: '14:00 - 16:00',
+        pickupAddress: '12 Main Rd, Bhimavaram',
+        serviceArea: 'Bhimavaram Central',
+        customerPhone: '+919440281999',
+      }),
+    });
+    assert.equal(book2Res.status, 201);
+    const { booking: booking2 } = (await book2Res.json()) as { booking: { id: string } };
+    const b2Reminder = platformStore
+      .listVoiceCalls({ isAdmin: true })
+      .find((c) => c.bookingId === booking2.id && c.callType === 'appointment-reminder');
+    assert.ok(b2Reminder);
+
+    const cancelBookRes = await fetch(`${baseUrl}/api/bookings/${booking2.id}/manage`, {
+      method: 'PATCH',
+      headers: custHeaders,
+      body: JSON.stringify({ action: 'cancel', reason: 'Changed plans' }),
+    });
+    assert.equal(cancelBookRes.status, 200);
+    assert.equal(platformStore.getVoiceCallById(b2Reminder.id)?.status, 'cancelled');
+  } finally {
+    scheduler.stop();
+    globalThis.fetch = originalFetch;
+    for (const k of envKeys) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('24. End-to-end Notification System engine: Haversine radius, deduplication, cooldown, expiry warnings, biogas escalation, and EN/TE i18n', async () => {
+  const {
+    BHIMAVARAM_CENTER,
+    canDispatchNotification,
+    buildNotificationFromInput,
+    evaluateNewListingNotification,
+    scanListingsForAlerts,
+    formatRelativeTime,
+    haversineDistanceKm,
+  } = await import('../src/utils/notificationEngine.ts');
+  const { DEFAULT_NOTIFICATION_PREFERENCES, NOTIFICATION_I18N } = await import(
+    '../src/types/notifications.ts'
+  );
+  const { INITIAL_FOOD_LISTINGS } = await import('../src/data/mockData.ts');
+
+  const nowMs = Date.parse('2026-12-24T10:00:00.000Z');
+  const baseListing = INITIAL_FOOD_LISTINGS[0];
+
+  // 1. Radius filtering via Haversine distance
+  const nearListing = {
+    ...baseListing,
+    id: 'NF-NEAR-1',
+    coords: { lat: 16.5465, lng: 81.5225 }, // ~0.2 km from Bhimavaram
+    createdAtMs: nowMs - 20 * 60_000,
+    expiresAtMs: nowMs + 90 * 60_000,
+    status: 'Listed' as const,
+  };
+  const farListing = {
+    ...baseListing,
+    id: 'NF-FAR-1',
+    coords: { lat: 16.65, lng: 81.62 }, // ~15 km away
+    createdAtMs: nowMs - 20 * 60_000,
+    expiresAtMs: nowMs + 90 * 60_000,
+    status: 'Listed' as const,
+  };
+  assert.ok(haversineDistanceKm(BHIMAVARAM_CENTER, nearListing.coords) < 2);
+  assert.ok(haversineDistanceKm(BHIMAVARAM_CENTER, farListing.coords) > 10);
+
+  const prefs2km = { ...DEFAULT_NOTIFICATION_PREFERENCES, radiusKm: 2 as const, radiusAlerts: true };
+  assert.ok(evaluateNewListingNotification(nearListing, BHIMAVARAM_CENTER, prefs2km, nowMs));
+  assert.equal(evaluateNewListingNotification(farListing, BHIMAVARAM_CENTER, prefs2km, nowMs), null);
+
+  // 2. Deduplication (same listingId + type) and cooldown check
+  const nearInput = evaluateNewListingNotification(nearListing, BHIMAVARAM_CENTER, prefs2km, nowMs)!;
+  const built = buildNotificationFromInput(nearInput, nowMs);
+  assert.equal(
+    canDispatchNotification([built], {}, nearInput, 10, nowMs + 60_000).allowed,
+    false
+  );
+  assert.equal(
+    canDispatchNotification([], { 'NF-NEAR-1::urgent_rescue': nowMs }, nearInput, 10, nowMs + 5 * 60_000)
+      .reason,
+    'cooldown'
+  );
+  assert.equal(
+    canDispatchNotification([built], { 'NF-NEAR-1::urgent_rescue': nowMs }, { ...nearInput, bypassCooldown: true }, 10, nowMs + 1000)
+      .allowed,
+    true
+  );
+
+  // 3. Expiry warnings (< 60m high, < 30m critical) and expired biogas escalation
+  const expiring50 = {
+    ...nearListing,
+    id: 'NF-EXP-50',
+    expiresAtMs: nowMs + 50 * 60_000,
+  };
+  const expiring20 = {
+    ...nearListing,
+    id: 'NF-EXP-20',
+    expiresAtMs: nowMs + 20 * 60_000,
+  };
+  const expired = {
+    ...nearListing,
+    id: 'NF-EXPIRED',
+    expiresAtMs: nowMs - 5 * 60_000,
+  };
+  const unclaimedOld = {
+    ...nearListing,
+    id: 'NF-OLD',
+    createdAtMs: nowMs - 60 * 60_000,
+    expiresAtMs: nowMs + 100 * 60_000,
+    status: 'Listed' as const,
+  };
+
+  const scanned = scanListingsForAlerts(
+    [expiring50, expiring20, expired, unclaimedOld],
+    BHIMAVARAM_CENTER,
+    DEFAULT_NOTIFICATION_PREFERENCES,
+    nowMs
+  );
+  assert.equal(
+    scanned.find((s) => s.metadata?.listingId === 'NF-EXP-50')?.priority,
+    'high'
+  );
+  assert.equal(
+    scanned.find((s) => s.metadata?.listingId === 'NF-EXP-20')?.priority,
+    'critical'
+  );
+  assert.equal(
+    scanned.find((s) => s.metadata?.listingId === 'NF-EXPIRED')?.type,
+    'biogas_route'
+  );
+  assert.equal(
+    scanned.find((s) => s.metadata?.listingId === 'NF-OLD')?.metadata?.escalated,
+    true
+  );
+
+  // 4. Relative timestamps and EN/TE dictionary
+  assert.equal(formatRelativeTime(new Date(nowMs - 2 * 60_000).toISOString(), 'en', nowMs), '2m ago');
+  assert.equal(formatRelativeTime(new Date(nowMs - 2 * 60_000).toISOString(), 'te', nowMs), '2ని క్రితం');
+  assert.ok(NOTIFICATION_I18N.te.drawerTitle.length > 0);
+  assert.ok(NOTIFICATION_I18N.en.sendTestBtn.length > 0);
+});
+
+test('25. ECONOVA v4.2: 11 roles, zero-sensor storage rules, 14-state machine, OTP guard, 3-tier ledger, dual-admin lock, sandbox reset, and voice drafts/callbacks', async () => {
+  const { ACCOUNT_SUBTYPES, RESCUE_STATES, STORAGE_CLASS_RULES } = await import(
+    '../src/types/v42.ts'
+  );
+  const { v42Store } = await import('../server/v42Store.ts');
+
+  // 1. 11 account subtypes, 15 lifecycle states, 4 duration-based storage classes (zero thermal terms)
+  assert.equal(ACCOUNT_SUBTYPES.length, 11);
+  assert.ok(RESCUE_STATES.length >= 14);
+  assert.deepEqual(Object.keys(STORAGE_CLASS_RULES).sort(), ['ambient', 'chilled', 'dry', 'frozen']);
+  const serializedRules = JSON.stringify(STORAGE_CLASS_RULES).toLowerCase();
+  assert.equal(/temp|thermometer|celsius|fahrenheit|cold.?chain|refrigerat/.test(serializedRules), false);
+
+  // 2. Honest health diagnostics (never fakes missing keys)
+  const health = v42Store.getHealthReport();
+  assert.equal(health.storageOk, true);
+  assert.ok(health.integrations.some((i) => i.id === 'exotel'));
+  assert.ok(health.integrations.some((i) => i.id === 'gemini'));
+
+  // 3. Isolated Sandbox mode switch & reset
+  const sbxSnap = v42Store.setMode('sandbox');
+  assert.equal(sbxSnap.mode, 'sandbox');
+  assert.ok(sbxSnap.batches.length >= 2);
+  v42Store.resetSandbox();
+
+  // 4. Strict 14-state machine transition validation + OTP verification + 3-tier ledger receipt
+  const created = v42Store.createBatch({
+    title: 'Test Packed Rice Trays',
+    donorName: 'Test Kitchen',
+    donorSubtype: 'restaurant_hotel',
+    storageClass: 'ambient',
+    quantityMeals: 30,
+    weightKg: 10,
+    packagingIntact: true,
+    hygieneDeclared: true,
+    neighborhood: 'Balusumudi',
+    actor: 'QA Runner',
+  });
+  assert.equal(created.state, 'Listed');
+  assert.equal(created.handoffOtp.length, 6);
+
+  // Invalid jump Listed -> Completed must fail
+  const badJump = v42Store.transitionBatch(created.id, 'Completed', 'QA Runner');
+  assert.equal(badJump.ok, false);
+
+  // Valid lifecycle progression
+  assert.equal(v42Store.transitionBatch(created.id, 'Matched', 'QA Runner', 'Matched NGO').ok, true);
+  assert.equal(v42Store.transitionBatch(created.id, 'Driver Assigned', 'QA Runner').ok, true);
+  assert.equal(v42Store.transitionBatch(created.id, 'En Route Pickup', 'QA Runner').ok, true);
+  assert.equal(v42Store.transitionBatch(created.id, 'Picked Up', 'QA Runner').ok, true);
+  assert.equal(v42Store.transitionBatch(created.id, 'In Transit', 'QA Runner').ok, true);
+
+  // Wrong OTP rejected on Delivered
+  const badOtp = v42Store.transitionBatch(created.id, 'Delivered', 'QA Runner', 'Check', {
+    otpProvided: '000000',
+  });
+  assert.equal(badOtp.ok, false);
+
+  const okDeliv = v42Store.transitionBatch(created.id, 'Delivered', 'QA Runner', 'Verified OTP', {
+    otpProvided: created.handoffOtp,
+  });
+  assert.equal(okDeliv.ok, true);
+  const doneRes = v42Store.transitionBatch(created.id, 'Completed', 'QA Runner');
+  assert.equal(doneRes.ok, true);
+  if (doneRes.ok) {
+    assert.ok(doneRes.ledgerEntry);
+    assert.equal(doneRes.ledgerEntry?.tier, 'human_rescue');
+  }
+
+  // 5. Dual-Admin Approval enforces two distinct administrators
+  const apr = v42Store.requestDualApproval('ngo_verification_override', 'Test Dual Sign', 'Admin A', 'admin-a');
+  const sameAdmin = v42Store.approveDualAction(apr.id, 'admin-a');
+  assert.equal(sameAdmin.ok, false);
+  const secondAdmin = v42Store.approveDualAction(apr.id, 'admin-b');
+  assert.equal(secondAdmin.ok, true);
+  if (secondAdmin.ok) assert.equal(secondAdmin.approval.status, 'Approved');
+
+  // 6. Voice call dropped -> auto callback queue; draft requires human review
+  const dropped = v42Store.logVoiceCall({
+    channel: 'browser-fallback',
+    language: 'te',
+    direction: 'inbound',
+    status: 'Dropped',
+    durationSec: 4,
+    dtmfDigits: ['3'],
+    transcriptPreview: 'Test dropped Telugu call',
+  });
+  assert.equal(dropped.status, 'Dropped');
+  const rated = v42Store.rateVoiceCall(dropped.id, 5);
+  assert.equal(rated?.accuracyRating, 5);
+
+  const draft = v42Store.createVoiceDraft({
+    sourceChannel: 'whatsapp-voice-note',
+    language: 'hi',
+    rawTranscript: '40 veg meals ready in Balusumudi',
+  });
+  assert.equal(draft.status, 'Needs Human Review');
+  const approvedDraft = v42Store.reviewVoiceDraft(draft.id, 'approve', 'QA Reviewer');
+  assert.equal(approvedDraft.ok, true);
+  if (approvedDraft.ok) {
+    assert.equal(approvedDraft.draft.status, 'Approved to Listed');
+    assert.ok(approvedDraft.batch);
+  }
+
+  // Cleanly reset sandbox and restore production mode
+  v42Store.resetSandbox();
+  v42Store.setMode('production');
+});
+
+test('26. Zero-Login QR Venue Standee (Express Rescue): masked manager phone, pause guard, OTP lockout, fallback SMS honesty, batch promotion, token regen, and zero thermal terms', async () => {
+  const { v42Store } = await import('../server/v42Store.ts');
+
+  const savedSmsKey = process.env.SMS_API_KEY;
+  const savedExoSid = process.env.EXOTEL_SID;
+  const savedExoKey = process.env.EXOTEL_API_KEY;
+  const savedExoTok = process.env.EXOTEL_API_TOKEN;
+
+  try {
+    // Force unconfigured SMS path so we can deterministically inspect fallbackOtpCode & honest label
+    delete process.env.SMS_API_KEY;
+    delete process.env.EXOTEL_SID;
+    delete process.env.EXOTEL_API_KEY;
+    delete process.env.EXOTEL_API_TOKEN;
+
+    v42Store.setMode('sandbox');
+    v42Store.resetSandbox();
+
+    // 1. Pre-seeded sandbox venues must not leak raw managerPhone or contain banned thermal terms
+    const seeded = v42Store.listVenueStandees();
+    assert.ok(seeded.length >= 2);
+    for (const s of seeded) {
+      assert.equal('managerPhone' in s, false, 'Public standee list must strip raw managerPhone');
+      assert.ok(s.managerPhoneMasked.includes('••••••'));
+      const lower = JSON.stringify(s).toLowerCase();
+      assert.equal(/temp|thermometer|celsius|fahrenheit|cold.?chain|refrigerat/.test(lower), false);
+    }
+
+    // 2. Create standee -> masks phone & strips raw digits from response
+    const created = v42Store.createVenueStandee({
+      venueName: 'Annapurna Hostel Mess',
+      venueType: 'Hostel',
+      pickupAddress: 'Hostel Block B, SRKR Road, Bhimavaram',
+      neighborhood: 'Chinna Amiram',
+      managerName: 'Prakash Rao',
+      managerPhone: '+91 98765 43210',
+      defaultStorageClass: 'ambient',
+    });
+    assert.equal('managerPhone' in created, false);
+    assert.equal(created.managerPhoneMasked, '••••••3210');
+
+    // 3. Public token lookup returns pre-filled venue without raw phone
+    const lookup = v42Store.findVenueByToken(created.qrToken);
+    assert.ok(lookup);
+    assert.equal(lookup.standee.venueName, 'Annapurna Hostel Mess');
+    assert.equal('managerPhone' in lookup.standee, false);
+
+    // 4. Pausing blocks new Express Rescue submissions (403)
+    const paused = v42Store.updateVenueStandee(created.id, { active: false });
+    assert.equal(paused?.active, false);
+    const blocked = v42Store.createExpressSubmission(created.qrToken, {
+      pathway: 'human_rescue',
+      title: 'Sealed Curd Rice',
+      storageClass: 'ambient',
+      quantityMeals: 30,
+      weightKg: 9,
+      packagingIntact: true,
+      hygieneDeclared: true,
+    });
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) assert.equal(blocked.status, 403);
+
+    // Resume standee
+    v42Store.updateVenueStandee(created.id, { active: true });
+
+    // 5. Submit human_rescue item -> honest SMS fallback label & valid fallbackOtpCode returned
+    const sub1 = v42Store.createExpressSubmission(created.qrToken, {
+      pathway: 'human_rescue',
+      title: 'Covered Veg Biryani Trays',
+      storageClass: 'ambient',
+      quantityMeals: 45,
+      weightKg: 14,
+      packagingIntact: true,
+      hygieneDeclared: true,
+    });
+    assert.equal(sub1.ok, true);
+    if (!sub1.ok) return;
+    assert.equal(sub1.smsConfigured, false);
+    assert.match(sub1.submission.smsDeliveryLabel, /Requires SMS API Key — Fallback Active/);
+    assert.ok(sub1.fallbackOtpCode && /^\d{6}$/.test(sub1.fallbackOtpCode));
+
+    // Wrong OTP fails cleanly without promoting
+    const wrongOtp = v42Store.verifyExpressOtp(
+      created.qrToken,
+      sub1.submission.id,
+      sub1.fallbackOtpCode === '111111' ? '222222' : '111111'
+    );
+    assert.equal(wrongOtp.ok, false);
+    if (!wrongOtp.ok) assert.equal(wrongOtp.status, 400);
+
+    // Valid OTP verifies & promotes into live batches as 'Listed'
+    const okVerify = v42Store.verifyExpressOtp(
+      created.qrToken,
+      sub1.submission.id,
+      sub1.fallbackOtpCode
+    );
+    assert.equal(okVerify.ok, true);
+    if (okVerify.ok) {
+      assert.equal(okVerify.submission.otpStatus, 'Verified');
+      assert.equal(okVerify.batch.state, 'Listed');
+      assert.equal(okVerify.batch.tier, 'human_rescue');
+      assert.equal(okVerify.batch.quantityMeals, 45);
+    }
+
+    // Re-verifying an already verified submission returns the same batch idempotently
+    const repeatVerify = v42Store.verifyExpressOtp(
+      created.qrToken,
+      sub1.submission.id,
+      sub1.fallbackOtpCode
+    );
+    assert.equal(repeatVerify.ok, true);
+    if (repeatVerify.ok && okVerify.ok) {
+      assert.equal(repeatVerify.batch.id, okVerify.batch.id);
+    }
+
+    // 6. Biogas/organic waste pathway promotes directly to 'Rerouted Biogas-Compost' & enforce 5-attempt lockout
+    const sub2 = v42Store.createExpressSubmission(created.qrToken, {
+      pathway: 'biogas_compost',
+      title: 'Kitchen Vegetable Peels',
+      storageClass: 'ambient',
+      quantityMeals: 0,
+      weightKg: 22,
+      packagingIntact: true,
+      hygieneDeclared: true,
+    });
+    assert.equal(sub2.ok, true);
+    if (!sub2.ok || !sub2.fallbackOtpCode) return;
+
+    const badCode = sub2.fallbackOtpCode === '000000' ? '999999' : '000000';
+    for (let i = 0; i < 5; i += 1) {
+      const attempt = v42Store.verifyExpressOtp(created.qrToken, sub2.submission.id, badCode);
+      assert.equal(attempt.ok, false);
+    }
+    const lockedAttempt = v42Store.verifyExpressOtp(
+      created.qrToken,
+      sub2.submission.id,
+      sub2.fallbackOtpCode
+    );
+    assert.equal(lockedAttempt.ok, false);
+    if (!lockedAttempt.ok) assert.equal(lockedAttempt.status, 429);
+
+    const sub3 = v42Store.createExpressSubmission(created.qrToken, {
+      pathway: 'biogas_compost',
+      title: 'Organic Banana Leaves & Trimmings',
+      storageClass: 'ambient',
+      quantityMeals: 0,
+      weightKg: 18,
+      packagingIntact: true,
+      hygieneDeclared: true,
+    });
+    assert.equal(sub3.ok, true);
+    if (sub3.ok && sub3.fallbackOtpCode) {
+      const biogasVerified = v42Store.verifyExpressOtp(
+        created.qrToken,
+        sub3.submission.id,
+        sub3.fallbackOtpCode
+      );
+      assert.equal(biogasVerified.ok, true);
+      if (biogasVerified.ok) {
+        assert.equal(biogasVerified.batch.state, 'Rerouted Biogas-Compost');
+        assert.equal(biogasVerified.batch.tier, 'biogas_compost');
+        assert.equal(biogasVerified.batch.quantityMeals, 0);
+      }
+    }
+
+    // 7. Regenerating QR token invalidates old token immediately
+    const oldToken = created.qrToken;
+    const regen = v42Store.updateVenueStandee(created.id, { regenerateToken: true });
+    assert.ok(regen && regen.qrToken !== oldToken);
+    assert.equal(v42Store.findVenueByToken(oldToken), null);
+    assert.ok(v42Store.findVenueByToken(regen!.qrToken));
+
+    // Cleanly reset sandbox & restore production mode
+    v42Store.resetSandbox();
+    v42Store.setMode('production');
+  } finally {
+    if (savedSmsKey !== undefined) process.env.SMS_API_KEY = savedSmsKey;
+    else delete process.env.SMS_API_KEY;
+    if (savedExoSid !== undefined) process.env.EXOTEL_SID = savedExoSid;
+    else delete process.env.EXOTEL_SID;
+    if (savedExoKey !== undefined) process.env.EXOTEL_API_KEY = savedExoKey;
+    else delete process.env.EXOTEL_API_KEY;
+    if (savedExoTok !== undefined) process.env.EXOTEL_API_TOKEN = savedExoTok;
+    else delete process.env.EXOTEL_API_TOKEN;
+  }
+});
+
+test('27. Multilingual AI Voice Calling Module (v2): EN/TE/HI/TA/KN detection, read-back confirmation, duplicate draft prevention, critical keyword trigger, thermal rejection, voicemail callback, guardrails, and accuracy chart', async () => {
+  const {
+    detectSpokenLanguage,
+    isConfirmationInput,
+    normalizeSupportPhone,
+    parseMultilingualIntakeTranscript,
+    voiceV2Store,
+  } = await import('../server/voiceV2Store.ts');
+
+  const savedTwilio = process.env.TWILIO_ACCOUNT_SID;
+  const savedBolna = process.env.BOLNA_API_KEY;
+  const savedExoSid = process.env.EXOTEL_SID;
+  const savedExoKey = process.env.EXOTEL_API_KEY;
+  const savedExoTok = process.env.EXOTEL_API_TOKEN;
+
+  try {
+    voiceV2Store.__resetForTest();
+
+    // 1. Automatic script/language detection across all 5 languages
+    assert.equal(detectSpokenLanguage('30 veg meals at Balusumudi'), 'en');
+    assert.equal(detectSpokenLanguage('బలుసుమూడిలో 30 భోజనాలు'), 'te');
+    assert.equal(detectSpokenLanguage('बलुसुमुडी में 30 भोजन'), 'hi');
+    assert.equal(detectSpokenLanguage('பலசுமூடியில் 30 உணவுப் பொட்டலங்கள்'), 'ta');
+    assert.equal(detectSpokenLanguage('ಬಲುಸುಮುಡಿಯಲ್ಲಿ 30 ಊಟಗಳು'), 'kn');
+
+    // 2. Multilingual confirmation tokens (verbal + DTMF 1)
+    assert.equal(isConfirmationInput('yes', 'en'), 'confirmed');
+    assert.equal(isConfirmationInput('అవును', 'te'), 'confirmed');
+    assert.equal(isConfirmationInput('हाँ', 'hi'), 'confirmed');
+    assert.equal(isConfirmationInput('ஆம்', 'ta'), 'confirmed');
+    assert.equal(isConfirmationInput('ಹೌದು', 'kn'), 'confirmed');
+    assert.equal(isConfirmationInput('1', 'en'), 'confirmed');
+    assert.equal(isConfirmationInput('no', 'en'), 'rejected');
+
+    // 3. Strict zero-thermal transcript rejection
+    const thermal = parseMultilingualIntakeTranscript({
+      transcript: '20 kg rice kept at 4°C celsius thermometer reading',
+    });
+    assert.equal(thermal.rejectedThermalTerm, true);
+    assert.ok(thermal.thermalRejectionReason && thermal.thermalRejectionReason.includes('thermal'));
+
+    // 4. Critical escalation keyword detection (EN, TE, HI)
+    assert.equal(
+      parseMultilingualIntakeTranscript({ transcript: 'Urgent road accident and spoiled food' }).criticalDetected,
+      true
+    );
+    assert.equal(
+      parseMultilingualIntakeTranscript({ transcript: 'ఆహారం చెడిపోయింది ప్రమాదం' }).criticalDetected,
+      true
+    );
+    assert.equal(
+      parseMultilingualIntakeTranscript({ transcript: 'खाना खराब है और दुर्घटना हो गई' }).criticalDetected,
+      true
+    );
+
+    // 5. Draft Donation Card duplicate prevention & human review default
+    const parsed = parseMultilingualIntakeTranscript({
+      transcript: '20 kg veg biryani trays at SRKR Hostel Gate by 9 pm',
+      callerName: 'Hostel Manager',
+      callerPhone: '+91 98765 01010',
+    });
+    assert.equal(parsed.rejectedThermalTerm, false);
+    assert.equal(parsed.criticalDetected, false);
+    assert.equal(parsed.approxKg, 20);
+    assert.ok(parsed.readBackPrompt.includes('20'));
+
+    const d1 = voiceV2Store.saveDraftDonation({
+      callId: 'VCALL-1',
+      parsed,
+      callerPhone: '+91 98765 01010',
+      confirmed: true,
+      callMode: 'live',
+    });
+    assert.equal(d1.created, true);
+    assert.equal(d1.draft.reviewStatus, 'Needs Human Review');
+
+    const d2 = voiceV2Store.saveDraftDonation({
+      callId: 'VCALL-2',
+      parsed,
+      callerPhone: '+91 98765 01010',
+      confirmed: true,
+      callMode: 'live',
+    });
+    assert.equal(d2.created, false);
+    assert.equal(d2.duplicate, true);
+    assert.equal(d2.draft.id, d1.draft.id);
+
+    // 6. Voicemail/dropped call auto-creates callback_ticket & masks raw phone
+    const vm = voiceV2Store.recordCall({
+      status: 'Voicemail',
+      callerName: 'Partner NGO',
+      callerPhone: '+91 98765 99887',
+      language: 'te',
+      direction: 'outbound',
+      scenario: 'pickup_reminder',
+      durationSec: 6,
+      priority: 'normal',
+      consentGiven: true,
+      confirmationStatus: 'not_required',
+      callMode: 'live',
+      summary: 'Voicemail detected',
+    });
+    assert.ok(vm.callbackTicket);
+    assert.equal(vm.call.callerPhoneMasked, '••••••9887');
+    assert.equal(vm.callbackTicket?.status, 'Pending');
+
+    const retried = voiceV2Store.updateCallbackTicket(vm.callbackTicket!.id, { incrementRetry: true });
+    assert.equal(retried?.status, 'Retried');
+    assert.equal(retried?.retryCount, 1);
+
+    // 7. Honest unconfigured telephony check & official +91 9059242364 two-tier fallback
+    const norm = normalizeSupportPhone('+91 9059242364');
+    assert.equal(norm.formatted, '+91 9059242364');
+    assert.equal(norm.displayLocal, '9059242364');
+    assert.equal(norm.telHref, 'tel:+919059242364');
+    assert.equal(norm.whatsappHref, 'https://wa.me/919059242364');
+    assert.equal(voiceV2Store.getSettings().supportPhoneNumber, '+91 9059242364');
+
+    delete process.env.TWILIO_ACCOUNT_SID;
+    delete process.env.BOLNA_API_KEY;
+    delete process.env.EXOTEL_SID;
+    delete process.env.EXOTEL_API_KEY;
+    delete process.env.EXOTEL_API_TOKEN;
+    const uncfg = voiceV2Store.getProviderStatus();
+    assert.equal(uncfg.telephonyConfigured, false);
+    assert.equal(uncfg.supportPhoneNumber, '+91 9059242364');
+    assert.equal(uncfg.supportPhoneDisplay, '9059242364');
+    assert.equal(uncfg.supportTelHref, 'tel:+919059242364');
+    assert.equal(uncfg.supportWhatsappHref, 'https://wa.me/919059242364');
+    assert.equal(
+      uncfg.overallStatusLabel,
+      'In-Browser Voice / Direct Call Fallback Active (+91 9059242364) — Outbound AI Calls Require Telephony API Key'
+    );
+
+    // 8. Guardrails settings update (including phone validation) + per-language accuracy breakdown
+    const updatedSettings = voiceV2Store.updateSettings(
+      { voiceMaxDurationSec: 180, voiceDailyOutboundCap: 50, voiceRecordingMode: 'off', supportPhoneNumber: '+91 9876543210' },
+      'QA Admin'
+    );
+    assert.equal(updatedSettings.voiceMaxDurationSec, 180);
+    assert.equal(updatedSettings.voiceRecordingMode, 'off');
+    assert.equal(updatedSettings.supportPhoneNumber, '+91 9876543210');
+
+    // Invalid short phone string keeps previous valid supportPhoneNumber
+    const afterInvalidPhone = voiceV2Store.updateSettings({ supportPhoneNumber: '123' }, 'QA Admin');
+    assert.equal(afterInvalidPhone.supportPhoneNumber, '+91 9876543210');
+
+    // Recording mode off must NOT persist transcript
+    const noTranscript = voiceV2Store.recordCall({
+      status: 'Completed',
+      callerName: 'Privacy Test',
+      language: 'hi',
+      direction: 'inbound',
+      scenario: 'urgent_intake',
+      durationSec: 20,
+      priority: 'normal',
+      consentGiven: true,
+      confirmationStatus: 'confirmed',
+      callMode: 'live',
+      summary: 'Consent respected with recording off',
+      transcriptText: 'Should not be stored when recording mode is off',
+    });
+    assert.equal(noTranscript.transcript, undefined);
+
+    voiceV2Store.recordFeedback({ callId: vm.call.id, language: 'te', understoodBoolean: true });
+    voiceV2Store.recordFeedback({ callId: vm.call.id, language: 'te', understoodBoolean: false });
+    voiceV2Store.recordFeedback({ callId: vm.call.id, language: 'en', understoodBoolean: true });
+    const acc = voiceV2Store.getAccuracyByLanguage();
+    assert.equal(acc.find((a) => a.language === 'te')?.accuracyPercent, 50);
+    assert.equal(acc.find((a) => a.language === 'en')?.accuracyPercent, 100);
+
+    // Clean up test file state
+    voiceV2Store.__resetForTest();
+  } finally {
+    if (savedTwilio !== undefined) process.env.TWILIO_ACCOUNT_SID = savedTwilio;
+    else delete process.env.TWILIO_ACCOUNT_SID;
+    if (savedBolna !== undefined) process.env.BOLNA_API_KEY = savedBolna;
+    else delete process.env.BOLNA_API_KEY;
+    if (savedExoSid !== undefined) process.env.EXOTEL_SID = savedExoSid;
+    else delete process.env.EXOTEL_SID;
+    if (savedExoKey !== undefined) process.env.EXOTEL_API_KEY = savedExoKey;
+    else delete process.env.EXOTEL_API_KEY;
+    if (savedExoTok !== undefined) process.env.EXOTEL_API_TOKEN = savedExoTok;
+    else delete process.env.EXOTEL_API_TOKEN;
+  }
+});
+
+

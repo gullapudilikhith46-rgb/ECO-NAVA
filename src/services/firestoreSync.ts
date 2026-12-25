@@ -537,3 +537,100 @@ export function subscribeWorkspaceAuditLogs(
     }
   );
 }
+
+export async function saveVoiceCallV2ToFirestore(call: {
+  id: string;
+  status: 'Completed' | 'Failed' | 'Escalated' | 'Dropped' | 'Voicemail' | 'Busy' | 'NoAnswer';
+  callerName: string;
+  matchedProfileId?: string;
+  language: 'en' | 'te' | 'hi' | 'ta' | 'kn';
+  durationSec: number;
+  priority: 'normal' | 'high' | 'critical';
+  consentGiven: boolean;
+  confirmationStatus: 'pending' | 'confirmed' | 'rejected' | 'not_required';
+  callMode: 'live' | 'sandbox_transcript_test';
+  summary: string;
+  errorCode?: string;
+  linkedRecordId?: string;
+}): Promise<void> {
+  const fbUser = hasVerifiedFirebaseUser();
+  if (!fbUser) return;
+  const safeId = sanitizeId(call.id, 'vcall');
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    ownerUid: sanitizeId(fbUser.uid, 'user'),
+    status: call.status,
+    caller: clampStr(call.callerName, 120, 'Voice Caller'),
+    language: call.language,
+    duration: Math.max(0, Math.min(900, Math.round(call.durationSec || 0))),
+    priority: call.priority,
+    consent_given: Boolean(call.consentGiven),
+    confirmation_status: call.confirmationStatus,
+    call_mode: call.callMode,
+    summary: clampStr(call.summary, 400, 'Call logged'),
+    created_at: serverTimestamp(),
+  };
+  if (call.matchedProfileId) payload.matched_profile_id = clampStr(call.matchedProfileId, 64);
+  if (call.errorCode) payload.error_code = clampStr(call.errorCode, 80);
+  if (call.linkedRecordId) payload.linked_record_id = clampStr(call.linkedRecordId, 64);
+  try {
+    await setDoc(doc(db, 'ai_calls', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `ai_calls/${safeId}`);
+  }
+}
+
+export async function saveVoiceFeedbackToFirestore(fb: {
+  id: string;
+  callId: string;
+  language: 'en' | 'te' | 'hi' | 'ta' | 'kn';
+  understoodBoolean: boolean;
+}): Promise<void> {
+  const fbUser = hasVerifiedFirebaseUser();
+  if (!fbUser) return;
+  const safeId = sanitizeId(fb.id, 'vfb');
+  try {
+    await setDoc(doc(db, 'voice_feedback', safeId), {
+      id: safeId,
+      call_id: sanitizeId(fb.callId, 'vcall'),
+      ownerUid: sanitizeId(fbUser.uid, 'user'),
+      language: fb.language,
+      understood_boolean: Boolean(fb.understoodBoolean),
+      created_at: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `voice_feedback/${safeId}`);
+  }
+}
+
+export async function saveVoiceSettingsToFirestore(settings: {
+  voiceMaxDurationSec: number;
+  voiceDailyOutboundCap: number;
+  voiceMonthlyMinuteBudget: number;
+  voiceRecordingMode: 'transcript_only' | 'full' | 'off';
+  supportPhoneNumber?: string;
+}): Promise<void> {
+  const fbUser = hasVerifiedFirebaseUser();
+  if (!fbUser) return;
+  const rawDigits = String(settings.supportPhoneNumber ?? '+91 9059242364').replace(/\D/g, '');
+  const safeDigits = rawDigits.length >= 10 && rawDigits.length <= 15 ? rawDigits : '919059242364';
+  const normalizedPhone =
+    safeDigits.length === 10
+      ? `+91 ${safeDigits}`
+      : safeDigits.startsWith('91') && safeDigits.length === 12
+      ? `+91 ${safeDigits.slice(2)}`
+      : `+${safeDigits}`;
+  try {
+    await setDoc(doc(db, 'system_settings', 'voice-v2'), {
+      voice_max_duration_sec: Math.max(30, Math.min(900, Math.round(settings.voiceMaxDurationSec))),
+      voice_daily_outbound_cap: Math.max(0, Math.min(5000, Math.round(settings.voiceDailyOutboundCap))),
+      voice_monthly_minute_budget: Math.max(10, Math.min(100000, Math.round(settings.voiceMonthlyMinuteBudget))),
+      voice_recording_mode: settings.voiceRecordingMode,
+      support_phone_number: normalizedPhone,
+      updated_at: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'system_settings/voice-v2');
+  }
+}
+

@@ -1,0 +1,404 @@
+{
+  "activeMode": "production",
+  "production": {
+    "surgeMode": {
+      "active": false,
+      "reason": "Normal operations",
+      "radiusMultiplier": 1,
+      "updatedAt": "2026-12-24T14:55:20.902Z"
+    },
+    "batches": [],
+    "ledger": [],
+    "greenCredits": [],
+    "crates": [],
+    "eventTemplates": [
+      {
+        "id": "tpl-wedding",
+        "name": "Wedding Banquet Surplus",
+        "eventType": "Wedding / Function",
+        "defaultMeals": 120,
+        "storageClass": "ambient",
+        "notes": "Pack sealed trays separately by rice/curry items; assign pickup within 2 hours.",
+        "createdAt": "2026-12-24T14:55:20.902Z"
+      },
+      {
+        "id": "tpl-campus",
+        "name": "College Fest Drive",
+        "eventType": "Eco-Club / Campus",
+        "defaultMeals": 60,
+        "storageClass": "dry",
+        "notes": "Individually sealed bakery & dry snacks with batch date intact.",
+        "createdAt": "2026-12-24T14:55:20.902Z"
+      },
+      {
+        "id": "tpl-annadanam",
+        "name": "Temple Annadanam Overflow",
+        "eventType": "Community Event",
+        "defaultMeals": 150,
+        "storageClass": "ambient",
+        "notes": "Coordinate early vehicle dispatch and reusable steel crate return.",
+        "createdAt": "2026-12-24T14:55:20.902Z"
+      }
+    ],
+    "needRequests": [],
+    "capacitySlots": [
+      {
+        "id": "cap-biogas-1",
+        "partnerName": "Bhimavaram Green Energy Biogas",
+        "partnerType": "biogas_compost_partner",
+        "date": "2026-12-24",
+        "capacityKg": 500,
+        "bookedKg": 0,
+        "slotLabel": "09:00 – 13:00 IST"
+      },
+      {
+        "id": "cap-feed-1",
+        "partnerName": "West Godavari Dairy Feed Co-op",
+        "partnerType": "animal_feed_partner",
+        "date": "2026-12-24",
+        "capacityKg": 250,
+        "bookedKg": 0,
+        "slotLabel": "14:00 – 18:00 IST"
+      }
+    ],
+    "recurringPickups": [],
+    "compostPreOrders": [],
+    "packagingExchange": [],
+    "hubPins": [
+      {
+        "id": "hub-bvm-1",
+        "name": "Bhimavaram Central Sharing Hub",
+        "hubType": "Community Fridge Cabinet",
+        "neighborhood": "Balusumudi",
+        "hours": "07:00 – 21:00 IST",
+        "lat": 16.5449,
+        "lng": 81.5212,
+        "verified": true
+      },
+      {
+        "id": "hub-bvm-2",
+        "name": "Juvvalapalem Biogas Drop Point",
+        "hubType": "Biogas Drop Point",
+        "neighborhood": "Juvvalapalem Road",
+        "hours": "08:00 – 19:00 IST",
+        "lat": 16.5495,
+        "lng": 81.5318,
+        "verified": true
+      }
+    ],
+    "dualApprovals": [],
+    "voiceCalls": [],
+    "voiceDrafts": [],
+    "callbacks": [
+      {
+        "callerLabel": "DTMF 3 Support (English)",
+        "language": "en",
+        "reason": "Language Escalation",
+        "id": "CB-BBBF9E9E",
+        "status": "Queued",
+        "createdAt": "2026-12-24T15:01:03.217Z"
+      }
+    ],
+    "venueStandees": [],
+    "expressSubmissions": [],
+    "expressOtpHashes": []
+  },
+  "sandbox": {
+    "surgeMode": {
+      "active": false,
+      "reason": "Sandbox demo mode",
+      "radiusMultiplier": 1,
+      "updatedAt": "2026-12-24T15:18:01.839Z"
+    },
+    "batches": [
+      {
+        "id": "SBX-BATCH-101",
+        "title": "Packed Veg Meals (Demo Batch)",
+        "donorName": "Sri Sai Kitchen (Sandbox)",
+        "donorSubtype": "restaurant_hotel",
+        "storageClass": "ambient",
+        "quantityMeals": 40,
+        "weightKg": 14,
+        "claimedMeals": 15,
+        "remainingMeals": 25,
+        "preparedAt": "2026-12-24T15:18:01.839Z",
+        "expiresAt": "2026-12-24T19:18:01.839Z",
+        "packagingIntact": true,
+        "hygieneDeclared": true,
+        "state": "Matched",
+        "tier": "human_rescue",
+        "handoffOtp": "482913",
+        "qrToken": "ECONOVA-QR-SBX-101",
+        "assignedDriver": "Raju (Demo Volunteer)",
+        "neighborhood": "Balusumudi",
+        "lat": 16.5458,
+        "lng": 81.5229,
+        "createdAt": "2026-12-24T15:18:01.839Z",
+        "updatedAt": "2026-12-24T15:18:01.839Z",
+        "history": [
+          {
+            "state": "Draft",
+            "at": "2026-12-24T15:18:01.839Z",
+            "actor": "Sandbox Donor",
+            "note": "Batch drafted with hygiene declaration"
+          },
+          {
+            "state": "Listed",
+            "at": "2026-12-24T15:18:01.839Z",
+            "actor": "Sandbox Donor",
+            "note": "Published to rescue queue"
+          },
+          {
+            "state": "Matched",
+            "at": "2026-12-24T15:18:01.839Z",
+            "actor": "Asha Shelter NGO",
+            "note": "Partial claim: 15 meals reserved"
+          }
+        ]
+      },
+      {
+        "id": "SBX-BATCH-102",
+        "title": "Vegetable Trimmings (Demo Organics)",
+        "donorName": "City Fresh Mart (Sandbox)",
+        "donorSubtype": "supermarket",
+        "storageClass": "dry",
+        "quantityMeals": 0,
+        "weightKg": 35,
+        "claimedMeals": 0,
+        "remainingMeals": 0,
+        "preparedAt": "2026-12-24T15:18:01.839Z",
+        "expiresAt": "2026-12-25T03:18:01.839Z",
+        "packagingIntact": true,
+        "hygieneDeclared": true,
+        "state": "Rerouted Biogas-Compost",
+        "tier": "biogas_compost",
+        "handoffOtp": "917204",
+        "qrToken": "ECONOVA-QR-SBX-102",
+        "neighborhood": "Undi Road",
+        "lat": 16.5392,
+        "lng": 81.5155,
+        "createdAt": "2026-12-24T15:18:01.839Z",
+        "updatedAt": "2026-12-24T15:18:01.839Z",
+        "history": [
+          {
+            "state": "Listed",
+            "at": "2026-12-24T15:18:01.839Z",
+            "actor": "Sandbox Supermarket",
+            "note": "Logged organic peels"
+          },
+          {
+            "state": "Rerouted Biogas-Compost",
+            "at": "2026-12-24T15:18:01.839Z",
+            "actor": "EcoNova Auto-Router",
+            "note": "Directed to Tier-3 Biogas"
+          }
+        ]
+      }
+    ],
+    "ledger": [
+      {
+        "id": "SBX-LED-1",
+        "batchId": "SBX-BATCH-101",
+        "title": "Sandbox Shelter Rescue",
+        "tier": "human_rescue",
+        "weightKg": 10,
+        "mealsCount": 30,
+        "feedKg": 0,
+        "biogasM3": 0,
+        "compostKg": 0,
+        "co2OffsetKg": 25,
+        "greenCreditsEarned": 60,
+        "sourceOrg": "Sri Sai Kitchen (Sandbox)",
+        "destinationOrg": "Asha Shelter NGO (Sandbox)",
+        "recordedAt": "2026-12-24T15:18:01.839Z"
+      },
+      {
+        "id": "SBX-LED-2",
+        "batchId": "SBX-BATCH-102",
+        "title": "Sandbox Biogas Digestion",
+        "tier": "biogas_compost",
+        "weightKg": 35,
+        "mealsCount": 0,
+        "feedKg": 0,
+        "biogasM3": 4.9,
+        "compostKg": 10.5,
+        "co2OffsetKg": 12.25,
+        "greenCreditsEarned": 35,
+        "sourceOrg": "City Fresh Mart (Sandbox)",
+        "destinationOrg": "Bhimavaram Green Energy Biogas",
+        "recordedAt": "2026-12-24T15:18:01.839Z"
+      }
+    ],
+    "greenCredits": [
+      {
+        "id": "SBX-GC-1",
+        "orgName": "Sri Sai Kitchen (Sandbox)",
+        "reason": "Completed Tier-1 human rescue handoff",
+        "deltaCredits": 60,
+        "tier": "human_rescue",
+        "createdAt": "2026-12-24T15:18:01.839Z"
+      },
+      {
+        "id": "SBX-GC-2",
+        "orgName": "City Fresh Mart (Sandbox)",
+        "reason": "Diverted organic waste to biogas digester",
+        "deltaCredits": 35,
+        "tier": "biogas_compost",
+        "createdAt": "2026-12-24T15:18:01.839Z"
+      }
+    ],
+    "crates": [
+      {
+        "id": "SBX-CRATE-1",
+        "qrCode": "CRATE-BVM-0042",
+        "holderName": "Raju (Demo Volunteer)",
+        "depositInr": 250,
+        "status": "Issued",
+        "issuedAt": "2026-12-24T15:18:01.839Z"
+      }
+    ],
+    "eventTemplates": [
+      {
+        "id": "sbx-tpl-1",
+        "name": "Festival Annadanam (Sandbox)",
+        "eventType": "Festival",
+        "defaultMeals": 100,
+        "storageClass": "ambient",
+        "notes": "Pre-scheduled volunteer pickup & steel crate issuance.",
+        "createdAt": "2026-12-24T15:18:01.839Z"
+      }
+    ],
+    "needRequests": [
+      {
+        "id": "SBX-NEED-1",
+        "ngoName": "Asha Shelter NGO (Sandbox)",
+        "mealsNeeded": 35,
+        "preferredStorage": "ambient",
+        "neighborhood": "Balusumudi",
+        "urgency": "High",
+        "verified": true,
+        "status": "Open",
+        "createdAt": "2026-12-24T15:18:01.839Z"
+      }
+    ],
+    "capacitySlots": [
+      {
+        "id": "sbx-cap-1",
+        "partnerName": "Bhimavaram Green Energy Biogas",
+        "partnerType": "biogas_compost_partner",
+        "date": "2026-12-24",
+        "capacityKg": 500,
+        "bookedKg": 35,
+        "slotLabel": "09:00 – 13:00 IST"
+      },
+      {
+        "id": "sbx-cap-2",
+        "partnerName": "West Godavari Dairy Feed Co-op",
+        "partnerType": "animal_feed_partner",
+        "date": "2026-12-24",
+        "capacityKg": 250,
+        "bookedKg": 20,
+        "slotLabel": "14:00 – 18:00 IST"
+      }
+    ],
+    "recurringPickups": [
+      {
+        "id": "SBX-REC-1",
+        "businessName": "Hotel Paradise (Sandbox)",
+        "scheduleLabel": "Daily · 22:30 IST",
+        "estimatedKg": 18,
+        "tier": "biogas_compost",
+        "active": true,
+        "createdAt": "2026-12-24T15:18:01.839Z"
+      }
+    ],
+    "compostPreOrders": [
+      {
+        "id": "SBX-ORD-1",
+        "buyerName": "Eco-Club Campus Garden",
+        "productType": "Compost",
+        "quantityKg": 25,
+        "status": "Pre-Ordered",
+        "createdAt": "2026-12-24T15:18:01.839Z"
+      }
+    ],
+    "packagingExchange": [
+      {
+        "id": "SBX-PKG-1",
+        "ownerName": "SRKR Eco-Club (Sandbox)",
+        "itemName": "Biodegradable Areca Leaf Plates",
+        "quantity": 200,
+        "kind": "Offer",
+        "status": "Open",
+        "createdAt": "2026-12-24T15:18:01.839Z"
+      }
+    ],
+    "hubPins": [
+      {
+        "id": "sbx-hub-1",
+        "name": "Bhimavaram Central Sharing Hub",
+        "hubType": "Community Fridge Cabinet",
+        "neighborhood": "Balusumudi",
+        "hours": "07:00 – 21:00 IST",
+        "lat": 16.5449,
+        "lng": 81.5212,
+        "verified": true
+      }
+    ],
+    "dualApprovals": [
+      {
+        "id": "SBX-APR-1",
+        "actionType": "surge_override",
+        "summary": "Enable 2× Monsoon Surge Pickup Radius in Bhimavaram",
+        "requestedBy": "Admin Lead (Sandbox)",
+        "approvals": [
+          {
+            "adminId": "sandbox-admin-1",
+            "approvedAt": "2026-12-24T15:18:01.839Z"
+          }
+        ],
+        "status": "Pending",
+        "createdAt": "2026-12-24T15:18:01.839Z"
+      }
+    ],
+    "voiceCalls": [],
+    "voiceDrafts": [],
+    "callbacks": [],
+    "venueStandees": [
+      {
+        "id": "SBX-STND-1",
+        "qrToken": "sbx-srkr-mess-01",
+        "venueName": "SRKR Engineering Hostel Mess (Sandbox)",
+        "venueType": "College Mess",
+        "pickupAddress": "Chinna Amiram Campus, Block B Kitchen Gate, Bhimavaram",
+        "neighborhood": "Chinna Amiram",
+        "managerName": "Ramesh Rao",
+        "managerPhoneMasked": "••••••4210",
+        "managerPhone": "9848014210",
+        "defaultStorageClass": "ambient",
+        "active": true,
+        "submissionsCount": 0,
+        "createdAt": "2026-12-24T15:18:01.839Z",
+        "updatedAt": "2026-12-24T15:18:01.839Z"
+      },
+      {
+        "id": "SBX-STND-2",
+        "qrToken": "sbx-kalyana-hall-02",
+        "venueName": "Sri Lakshmi Kalyana Mandapam (Sandbox)",
+        "venueType": "Wedding Hall",
+        "pickupAddress": "JP Road, Beside Municipal Park, Bhimavaram",
+        "neighborhood": "JP Road",
+        "managerName": "Sujatha Devi",
+        "managerPhoneMasked": "••••••8832",
+        "managerPhone": "9440028832",
+        "defaultStorageClass": "ambient",
+        "active": true,
+        "submissionsCount": 0,
+        "createdAt": "2026-12-24T15:18:01.839Z",
+        "updatedAt": "2026-12-24T15:18:01.839Z"
+      }
+    ],
+    "expressSubmissions": [],
+    "expressOtpHashes": []
+  }
+}

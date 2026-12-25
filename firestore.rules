@@ -205,6 +205,104 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidAiCallV2(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'status', 'caller', 'language', 'duration',
+          'priority', 'consent_given', 'confirmation_status', 'call_mode',
+          'summary', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'status', 'caller', 'matched_profile_id',
+          'language', 'duration', 'priority', 'consent_given',
+          'confirmation_status', 'call_mode', 'summary', 'error_code',
+          'linked_record_id', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.status in ['Completed', 'Failed', 'Escalated', 'Dropped', 'Voicemail', 'Busy', 'NoAnswer'] &&
+        data.caller is string && data.caller.size() >= 1 && data.caller.size() <= 120 &&
+        (!('matched_profile_id' in data) || (data.matched_profile_id is string && data.matched_profile_id.size() <= 64)) &&
+        data.language in ['en', 'te', 'hi', 'ta', 'kn'] &&
+        data.duration is number && data.duration >= 0 && data.duration <= 900 &&
+        data.priority in ['normal', 'high', 'critical'] &&
+        data.consent_given is bool &&
+        data.confirmation_status in ['pending', 'confirmed', 'rejected', 'not_required'] &&
+        data.call_mode in ['live', 'sandbox_transcript_test'] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400 &&
+        (!('error_code' in data) || (data.error_code is string && data.error_code.size() <= 80)) &&
+        (!('linked_record_id' in data) || (data.linked_record_id is string && data.linked_record_id.size() <= 64)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidCallTranscriptSummary(data) {
+      return data.keys().hasAll([
+          'id', 'call_id', 'ownerUid', 'language', 'transcript_text', 'summary_text', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'call_id', 'ownerUid', 'language', 'transcript_text', 'summary_text', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.call_id) &&
+        isValidId(data.ownerUid) &&
+        data.language in ['en', 'te', 'hi', 'ta', 'kn'] &&
+        data.transcript_text is string && data.transcript_text.size() >= 1 && data.transcript_text.size() <= 2000 &&
+        data.summary_text is string && data.summary_text.size() >= 1 && data.summary_text.size() <= 400 &&
+        data.created_at is timestamp;
+    }
+
+    function isValidCallbackTicket(data) {
+      return data.keys().hasAll([
+          'id', 'caller_name', 'language', 'reason', 'priority',
+          'status', 'retry_count', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'call_id', 'caller_name', 'language', 'reason', 'priority',
+          'status', 'retry_count', 'created_at', 'updated_at'
+        ]) &&
+        isValidId(data.id) &&
+        (!('call_id' in data) || (data.call_id is string && data.call_id.size() <= 64)) &&
+        data.caller_name is string && data.caller_name.size() >= 1 && data.caller_name.size() <= 120 &&
+        data.language in ['en', 'te', 'hi', 'ta', 'kn'] &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 260 &&
+        data.priority in ['normal', 'high', 'critical'] &&
+        data.status in ['Pending', 'Retried', 'Resolved'] &&
+        data.retry_count is number && data.retry_count >= 0 && data.retry_count <= 50 &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidVoiceFeedback(data) {
+      return data.keys().hasAll([
+          'id', 'call_id', 'ownerUid', 'language', 'understood_boolean', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'call_id', 'ownerUid', 'language', 'understood_boolean', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.call_id) &&
+        isValidId(data.ownerUid) &&
+        data.language in ['en', 'te', 'hi', 'ta', 'kn'] &&
+        data.understood_boolean is bool &&
+        data.created_at is timestamp;
+    }
+
+    function isValidVoiceSystemSettings(data) {
+      return data.keys().hasAll([
+          'voice_max_duration_sec', 'voice_daily_outbound_cap',
+          'voice_monthly_minute_budget', 'voice_recording_mode', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'voice_max_duration_sec', 'voice_daily_outbound_cap',
+          'voice_monthly_minute_budget', 'voice_recording_mode', 'support_phone_number', 'updated_at'
+        ]) &&
+        data.voice_max_duration_sec is number && data.voice_max_duration_sec >= 30 && data.voice_max_duration_sec <= 900 &&
+        data.voice_daily_outbound_cap is number && data.voice_daily_outbound_cap >= 0 && data.voice_daily_outbound_cap <= 5000 &&
+        data.voice_monthly_minute_budget is number && data.voice_monthly_minute_budget >= 10 && data.voice_monthly_minute_budget <= 100000 &&
+        data.voice_recording_mode in ['transcript_only', 'full', 'off'] &&
+        (!('support_phone_number' in data) || (data.support_phone_number is string && data.support_phone_number.size() >= 10 && data.support_phone_number.size() <= 20 && data.support_phone_number.matches('^\\+?[0-9 ]{10,16}$'))) &&
+        data.updated_at is timestamp;
+    }
+
     // 4. Collection Rules
     match /users/{userId} {
       allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
@@ -366,6 +464,74 @@ service cloud.firestore {
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // 5. Multilingual AI Voice Calling Module (v2) Collections
+    match /ai_calls/{callId} {
+      allow get: if isValidId(callId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(callId) && isVerifiedUser() &&
+        isValidAiCallV2(incoming()) &&
+        incoming().id == callId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().created_at == request.time;
+      allow update: if isValidId(callId) && isAdmin() &&
+        isValidAiCallV2(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'confirmation_status', 'summary', 'linked_record_id']);
+      allow delete: if isValidId(callId) && isAdmin();
+    }
+
+    match /call_transcripts_summaries/{transcriptId} {
+      allow get: if isValidId(transcriptId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(transcriptId) && isVerifiedUser() &&
+        isValidCallTranscriptSummary(incoming()) &&
+        incoming().id == transcriptId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().created_at == request.time;
+      allow update, delete: if false;
+    }
+
+    match /callback_tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(ticketId) && isVerifiedUser() &&
+        isValidCallbackTicket(incoming()) &&
+        incoming().id == ticketId &&
+        incoming().status == 'Pending' &&
+        incoming().retry_count == 0 &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time;
+      allow update: if isValidId(ticketId) && isAdmin() &&
+        isValidCallbackTicket(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'retry_count', 'updated_at']);
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
+
+    match /voice_feedback/{feedbackId} {
+      allow get: if isValidId(feedbackId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(feedbackId) && isVerifiedUser() &&
+        isValidVoiceFeedback(incoming()) &&
+        incoming().id == feedbackId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().created_at == request.time;
+      allow update, delete: if false;
+    }
+
+    match /system_settings/{settingId} {
+      allow get: if isValidId(settingId) && isVerifiedUser();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId) && isAdmin() &&
+        isValidVoiceSystemSettings(incoming()) &&
+        incoming().updated_at == request.time;
+      allow delete: if isValidId(settingId) && isAdmin();
     }
   }
 }

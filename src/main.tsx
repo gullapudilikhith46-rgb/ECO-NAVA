@@ -3,6 +3,7 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { AuthProvider } from './contexts/AuthContext.tsx';
 import { LocaleProvider } from './contexts/LocaleContext.tsx';
+import { NotificationProvider } from './context/NotificationContext.tsx';
 import './index.css';
 
 // Tier 1 Maps Quota & Auth Failure Detection (Case A: AI Studio Provisioned Key)
@@ -23,7 +24,9 @@ createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <LocaleProvider>
       <AuthProvider>
-        <App />
+        <NotificationProvider>
+          <App />
+        </NotificationProvider>
       </AuthProvider>
     </LocaleProvider>
   </ErrorBoundary>

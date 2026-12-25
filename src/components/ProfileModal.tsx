@@ -52,6 +52,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ open, onClose, onUse
   });
   const [previewingVoice, setPreviewingVoice] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [callingTimeline, setCallingTimeline] = useState<{
+    enabled: boolean;
+    allowedWindowStartIst: string;
+    allowedWindowEndIst: string;
+    reminderLeadMinutes: number;
+    missedPickupGraceMinutes: number;
+    surveyDelayMinutes: number;
+    currentlyWithinAllowedWindow: boolean;
+  } | null>(null);
 
   useEffect(() => {
     return () => {
@@ -70,8 +79,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ open, onClose, onUse
       econovaApi.profile.get(),
       econovaApi.notifications.list(),
       econovaApi.voice.getConsent(),
+      econovaApi.voice.getSchedule().catch(() => null),
     ])
-      .then(([profileRes, notifRes, voiceRes]) => {
+      .then(([profileRes, notifRes, voiceRes, schedRes]) => {
         if (!active) return;
         setUser(profileRes.user);
         setFullName(profileRes.user.fullName);
@@ -79,6 +89,17 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ open, onClose, onUse
         setPrefs(profileRes.notificationPrefs);
         setProviders(notifRes.deliveryProviders);
         setVoicePrefs(voiceRes.preferences);
+        if (schedRes) {
+          setCallingTimeline({
+            enabled: schedRes.scheduleConfig.enabled,
+            allowedWindowStartIst: schedRes.scheduleConfig.allowedWindowStartIst,
+            allowedWindowEndIst: schedRes.scheduleConfig.allowedWindowEndIst,
+            reminderLeadMinutes: schedRes.scheduleConfig.reminderLeadMinutes,
+            missedPickupGraceMinutes: schedRes.scheduleConfig.missedPickupGraceMinutes,
+            surveyDelayMinutes: schedRes.scheduleConfig.surveyDelayMinutes,
+            currentlyWithinAllowedWindow: schedRes.scheduler.currentlyWithinAllowedWindow,
+          });
+        }
       })
       .catch((err) => {
         if (!active) return;
@@ -418,6 +439,20 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ open, onClose, onUse
                     className="h-4 w-4 accent-red-600"
                   />
                 </label>
+
+                {callingTimeline && (
+                  <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-[11px] text-stone-600">
+                    <p className="font-semibold text-stone-800">
+                      Calling Timeline ({callingTimeline.allowedWindowStartIst}–{callingTimeline.allowedWindowEndIst} IST)
+                    </p>
+                    <p className="mt-0.5">
+                      Automated calls only run inside permitted IST hours (outside-hour calls are queued for the next window):
+                      reminder {callingTimeline.reminderLeadMinutes}m before pickup, missed-pickup follow-up{' '}
+                      {callingTimeline.missedPickupGraceMinutes}m after slot end, and survey{' '}
+                      {callingTimeline.surveyDelayMinutes}m after completion.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
